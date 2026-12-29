@@ -39,6 +39,7 @@ export interface NodeRecord {
   height: number | null;
   description: string;
   missing: boolean;
+  collapsed: boolean;
 }
 
 export interface EdgeRecord {
@@ -49,6 +50,26 @@ export interface EdgeRecord {
   sourceHandle: string | null;
   targetHandle: string | null;
   label: string;
+}
+
+export interface NoteStep {
+  id: string;
+  text: string;
+  done?: boolean;
+}
+
+export type NoteContent =
+  | { version: 1; kind: 'text'; text: string }
+  | { version: 1; kind: 'steps'; steps: NoteStep[] };
+
+export interface NoteRecord {
+  id: number;
+  nodeId: number;
+  title: string;
+  content: NoteContent;
+  sortOrder: number;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface TreeNode {

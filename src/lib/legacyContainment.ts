@@ -23,7 +23,9 @@ export interface LegacyContainmentMigration {
  * positions). The current model uses ordinary nodes connected by edges, so
  * convert each link into an edge and make positions absolute.
  */
-export function migrateLegacyContainment(nodes: NodeRecord[]): LegacyContainmentMigration {
+export function migrateLegacyContainment(
+  nodes: Array<Pick<NodeRecord, 'id' | 'parentId' | 'x' | 'y'>>,
+): LegacyContainmentMigration {
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const memo = new Map<number, { x: number; y: number }>();
 

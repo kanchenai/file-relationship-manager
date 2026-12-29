@@ -13,6 +13,12 @@ export interface BoardActions {
   stopRenamingNode(): void;
   updateNodeName(nodeId: string, name: string): void;
   resizeImageNode(nodeId: string, width: number): void;
+  hasChildren(nodeId: string): boolean;
+  descendantCount(nodeId: string): number;
+  toggleCollapsed(nodeId: string): void;
+  noteCount(nodeId: string): number;
+  openNoteEditor(nodeId: string, noteId?: number): void;
+  removeNote(noteId: number): void;
   startEditingEdgeLabel(edgeId: string): void;
   stopEditingEdgeLabel(): void;
   updateEdgeLabel(edgeId: string, label: string): void;

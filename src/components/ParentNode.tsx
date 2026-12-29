@@ -1,5 +1,5 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { Box, Folder } from 'lucide-react';
+import { Box, ChevronDown, ChevronRight, Folder } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FileFlowNode } from '../lib/flow';
 import { isFolderNode } from '../lib/nodeKind';
@@ -22,6 +22,8 @@ export function ParentNode({ id, data, selected }: NodeProps<FileFlowNode>) {
   const [descriptionDraft, setDescriptionDraft] = useState(record.description);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const matched = nodeMatchesQuery(record, board.query);
+  const hasChildren = board.hasChildren(id);
+  const descendantCount = hasChildren ? board.descendantCount(id) : 0;
 
   useEffect(() => {
     if (editingName) setNameDraft(record.name);
@@ -77,7 +79,7 @@ export function ParentNode({ id, data, selected }: NodeProps<FileFlowNode>) {
             {editingName ? (
               <input
                 ref={nameInputRef}
-                className="parent-name-input nodrag nokey"
+                className="node-name-input nodrag nokey"
                 value={nameDraft}
                 onChange={(event) => setNameDraft(event.target.value)}
                 onBlur={commitName}
@@ -106,7 +108,22 @@ export function ParentNode({ id, data, selected }: NodeProps<FileFlowNode>) {
                 {record.name}
               </span>
             )}
-            {record.missing && <span className="file-node-badge missing">文件缺失</span>}
+            {hasChildren && (
+              <button
+                type="button"
+                className="collapse-toggle nodrag nokey"
+                title={record.collapsed ? `展开（${descendantCount} 个后代）` : '收起子节点'}
+                aria-label={record.collapsed ? '展开子节点' : '收起子节点'}
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  board.toggleCollapsed(id);
+                }}
+              >
+                {record.collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
+                {record.collapsed && <span>{descendantCount}</span>}
+              </button>
+            )}
             {record.origin === 'external' && (
               <span className="file-node-badge external">外部</span>
             )}

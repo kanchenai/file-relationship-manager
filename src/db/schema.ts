@@ -23,7 +23,21 @@ export const SCHEMA_STATEMENTS: string[] = [
     height REAL,
     description TEXT NOT NULL DEFAULT '',
     missing INTEGER NOT NULL DEFAULT 0,
+    collapsed INTEGER NOT NULL DEFAULT 0,
     UNIQUE(project_id, path)
+  )`,
+  `CREATE TABLE IF NOT EXISTS node_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    title TEXT NOT NULL DEFAULT '',
+    content_json TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS schema_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS edges (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -38,6 +52,7 @@ export const SCHEMA_STATEMENTS: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS idx_nodes_project_id ON nodes(project_id)`,
   `CREATE INDEX IF NOT EXISTS idx_edges_project_id ON edges(project_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_node_notes_node_id ON node_notes(node_id)`,
 ];
 
 /**
@@ -50,6 +65,7 @@ export const NODE_COLUMN_MIGRATIONS: Array<{ name: string; definition: string }>
   { name: 'parent_id', definition: 'INTEGER' },
   { name: 'width', definition: 'REAL' },
   { name: 'height', definition: 'REAL' },
+  { name: 'collapsed', definition: 'INTEGER NOT NULL DEFAULT 0' },
 ];
 
 export function nodeColumnMigrationStatements(existingColumns: Iterable<string>): string[] {

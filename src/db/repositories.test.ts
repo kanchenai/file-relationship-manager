@@ -1,22 +1,28 @@
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { SCHEMA_STATEMENTS, nodeColumnMigrationStatements } from './schema';
+import { migrateLegacyContainers } from './legacyContainerMigration';
 import {
   createProject,
+  deleteNodeNote,
   deleteNode,
   deleteProject,
+  insertNodeNote,
   insertEdge,
   insertNode,
   listEdges,
   listNodes,
+  listNotes,
   listProjects,
   updateEdgeLabel,
   updateNodeDescription,
+  updateNodeCollapsed,
   updateNodeMetrics,
   updateNodeName,
-  updateNodeParent,
+  updateNodeParentId,
   updateNodePosition,
   updateNodeWidth,
+  updateNodeNote,
 } from './repositories';
 import type { SqlDb } from './types';
 
@@ -167,7 +173,8 @@ describe('node repositories', () => {
     });
     expect(child.parentId).toBe(parent.id);
 
-    await updateNodeParent(db, child.id, null, 30, 40);
+    await updateNodeParentId(db, child.id, null);
+    await updateNodePosition(db, child.id, 30, 40);
     await updateNodeName(db, parent.id, '新名字');
     const nodes = await listNodes(db, project.id);
     expect(nodes.find((item) => item.id === child.id)).toMatchObject({
@@ -180,6 +187,44 @@ describe('node repositories', () => {
       width: 320,
       height: 200,
     });
+  });
+
+  it('stores collapsed state and promotes children when a parent is deleted', async () => {
+    const { db, project } = await setup();
+    const parent = await insertNode(db, {
+      projectId: project.id,
+      nodeType: 'parent',
+      path: '__parent__:collapse',
+      origin: 'project',
+      name: '可收起节点',
+      extension: '',
+      size: null,
+      mtime: null,
+      x: 0,
+      y: 0,
+    });
+    const child = await insertNode(db, {
+      projectId: project.id,
+      path: '/proj/child.txt',
+      origin: 'project',
+      parentId: parent.id,
+      name: 'child.txt',
+      extension: 'txt',
+      size: 1,
+      mtime: 1,
+      x: 0,
+      y: 0,
+    });
+
+    await updateNodeCollapsed(db, parent.id, true);
+    expect((await listNodes(db, project.id)).find((item) => item.id === parent.id)?.collapsed).toBe(
+      true,
+    );
+
+    await deleteNode(db, parent.id);
+    expect((await listNodes(db, project.id)).find((item) => item.id === child.id)?.parentId).toBe(
+      null,
+    );
   });
 });
 
@@ -313,5 +358,134 @@ describe('edge repositories', () => {
     });
 
     expect(await listEdges(db, project.id)).toHaveLength(2);
+  });
+});
+
+describe('node note repositories', () => {
+  async function noteNode() {
+    const { db, project } = await setup();
+    const node = await insertNode(db, {
+      projectId: project.id,
+      path: '/proj/a.txt',
+      origin: 'project',
+      name: 'a.txt',
+      extension: 'txt',
+      size: 1,
+      mtime: 1,
+      x: 0,
+      y: 0,
+    });
+    return { db, project, node };
+  }
+
+  it('creates ordered text and step notes and updates them', async () => {
+    const { db, project, node } = await noteNode();
+    const textNote = await insertNodeNote(db, {
+      nodeId: node.id,
+      title: '详细说明',
+      content: { version: 1, kind: 'text', text: '第一段\n第二段' },
+      now: 1,
+    });
+    const stepsNote = await insertNodeNote(db, {
+      nodeId: node.id,
+      title: '操作步骤',
+      content: {
+        version: 1,
+        kind: 'steps',
+        steps: [
+          { id: 's1', text: '打开文件', done: false },
+          { id: 's2', text: '检查内容' },
+        ],
+      },
+      now: 2,
+    });
+
+    expect(textNote.sortOrder).toBe(0);
+    expect(stepsNote.sortOrder).toBe(1);
+
+    const notes = await listNotes(db, project.id);
+    expect(notes.map((note) => note.title)).toEqual(['详细说明', '操作步骤']);
+    expect(notes[1].content).toEqual({
+      version: 1,
+      kind: 'steps',
+      steps: [
+        { id: 's1', text: '打开文件', done: false },
+        { id: 's2', text: '检查内容' },
+      ],
+    });
+
+    const updated = await updateNodeNote(
+      db,
+      textNote.id,
+      '更新后的说明',
+      { version: 1, kind: 'text', text: '新内容' },
+      3,
+    );
+    expect(updated).toMatchObject({
+      title: '更新后的说明',
+      content: { version: 1, kind: 'text', text: '新内容' },
+      updatedAt: 3,
+    });
+
+    await deleteNodeNote(db, textNote.id);
+    expect(await listNotes(db, project.id)).toHaveLength(1);
+  });
+
+  it('removes notes when their node is deleted', async () => {
+    const { db, project, node } = await noteNode();
+    await insertNodeNote(db, {
+      nodeId: node.id,
+      title: '',
+      content: { version: 1, kind: 'text', text: '说明' },
+      now: 1,
+    });
+    await deleteNode(db, node.id);
+    expect(await listNotes(db, project.id)).toEqual([]);
+  });
+});
+
+describe('legacy container migration', () => {
+  it('converts old container links to ordinary edges and absolute positions once', async () => {
+    const { db, project } = await setup();
+    const parent = await insertNode(db, {
+      projectId: project.id,
+      nodeType: 'parent',
+      path: '__parent__:legacy',
+      origin: 'project',
+      name: '旧容器',
+      extension: '',
+      size: null,
+      mtime: null,
+      x: 100,
+      y: 100,
+    });
+    const child = await insertNode(db, {
+      projectId: project.id,
+      path: '/proj/child.txt',
+      origin: 'project',
+      parentId: parent.id,
+      name: 'child.txt',
+      extension: 'txt',
+      size: 1,
+      mtime: 1,
+      x: 20,
+      y: 30,
+    });
+
+    await migrateLegacyContainers(db);
+
+    const nodes = await listNodes(db, project.id);
+    expect(nodes.find((node) => node.id === child.id)).toMatchObject({
+      parentId: null,
+      x: 120,
+      y: 130,
+    });
+    const edges = await listEdges(db, project.id);
+    expect(edges).toHaveLength(1);
+    expect(edges[0]).toMatchObject({
+      source: parent.id,
+      target: child.id,
+      label: '',
+    });
   });
 });

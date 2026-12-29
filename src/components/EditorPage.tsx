@@ -16,6 +16,7 @@ import {
   ExternalLink,
   FileSearch,
   FolderOpen,
+  GitBranch,
   Link2,
   LoaderCircle,
   Maximize2,
@@ -23,7 +24,9 @@ import {
   Plus,
   RefreshCw,
   Search,
+  StickyNote,
   Trash2,
+  Unlink,
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
@@ -31,18 +34,23 @@ import { openDatabase } from '../db/database';
 import {
   deleteEdge,
   deleteNode,
+  deleteNodeNote,
   getProject,
   insertEdge,
   insertNode,
+  insertNodeNote,
   listEdges,
   listNodes,
+  listNotes,
   renameProject,
   touchProject,
   updateEdgeLabel as persistEdgeLabel,
+  updateNodeCollapsed,
   updateNodeDescription,
   updateNodeMetrics,
   updateNodeName as persistNodeName,
-  updateNodeParent,
+  updateNodeNote,
+  updateNodeParentId,
   updateNodePosition,
   updateNodeWidth,
 } from '../db/repositories';
@@ -50,14 +58,26 @@ import type { SqlDb } from '../db/types';
 import { edgePairKey } from '../lib/edges';
 import { buildFileTree, filterTree } from '../lib/fileTree';
 import { isImageExtension } from '../lib/fileKind';
-import { toFlowEdge, toFlowNode, type FileFlowNode, type LinkFlowEdge } from '../lib/flow';
+import {
+  toFlowEdge,
+  toFlowNode,
+  toHierarchyEdge,
+  type FileFlowNode,
+  type LinkFlowEdge,
+} from '../lib/flow';
 import { buildFolderTree, countFolderNodes, layoutFolderTree } from '../lib/folderLayout';
+import {
+  canNodeBeParent,
+  getAncestorIds,
+  getDescendantIds,
+  getHiddenNodeIds,
+  wouldCreateCycle,
+} from '../lib/hierarchy';
 import {
   FILE_NODE_HEIGHT_ESTIMATE,
   FILE_NODE_WIDTH,
   PARENT_NODE_HEIGHT_ESTIMATE,
 } from '../lib/layout';
-import { migrateLegacyContainment } from '../lib/legacyContainment';
 import { SYNTHETIC_NODE_PATH_PREFIX } from '../lib/nodeKind';
 import { basename, extensionOf, isPathInside } from '../lib/paths';
 import { gridPositions } from '../lib/placement';
@@ -69,14 +89,23 @@ import {
   type SnapGuides,
   type SnapRect,
 } from '../lib/snapping';
-import type { NodeRecord, PathStat, ProjectRecord, ScanEntry } from '../lib/types';
+import type {
+  NoteContent,
+  NoteRecord,
+  NodeRecord,
+  PathStat,
+  ProjectRecord,
+  ScanEntry,
+} from '../lib/types';
 import { AddFilesDialog, type AddFilesTab } from './AddFilesDialog';
 import { BoardContext, type BoardActions } from './BoardContext';
 import { CanvasBoard } from './CanvasBoard';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { FileTreePanel } from './FileTreePanel';
 import { Lightbox } from './Lightbox';
+import { NoteEditorDialog } from './NoteEditorDialog';
 import { NodePickerDialog } from './NodePickerDialog';
+import { RemoveNodesDialog, type RemoveNodesChoice } from './RemoveNodesDialog';
 import { useToast } from './Toast';
 
 /** Where a dropped file card's top-left lands relative to the cursor. */
@@ -113,6 +142,12 @@ interface ConnectionDraftState {
   flowPosition: XYPosition;
   sourceId: string;
   sourceHandleId: string | null;
+}
+
+interface DeletePromptState {
+  selectedCount: number;
+  nodesWithDescendants: number;
+  descendantCount: number;
 }
 
 interface EditorPageProps {
@@ -159,15 +194,18 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const projectRef = useRef<ProjectRecord | null>(null);
   const nodesRef = useRef<FileFlowNode[]>([]);
   const edgesRef = useRef<LinkFlowEdge[]>([]);
+  const notesRef = useRef<NoteRecord[]>([]);
   const canvasAreaRef = useRef<HTMLDivElement>(null);
   const searchCursorRef = useRef(-1);
   const renameCancelledRef = useRef(false);
   const connectionMadeRef = useRef(false);
   const measuredSizesRef = useRef(new Map<string, { width: number; height: number }>());
+  const deletePromptResolverRef = useRef<((choice: RemoveNodesChoice) => void) | null>(null);
 
   const [project, setProject] = useState<ProjectRecord | null>(null);
   const [nodes, setNodes] = useState<FileFlowNode[]>([]);
   const [edges, setEdges] = useState<LinkFlowEdge[]>([]);
+  const [notes, setNotes] = useState<NoteRecord[]>([]);
   const [scanEntries, setScanEntries] = useState<ScanEntry[]>([]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
@@ -179,6 +217,12 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [connectionMenu, setConnectionMenu] = useState<ConnectionDraftState | null>(null);
   const [nodePicker, setNodePicker] = useState<ConnectionDraftState | null>(null);
+  const [parentPickerNodeId, setParentPickerNodeId] = useState<string | null>(null);
+  const [childPickerParentId, setChildPickerParentId] = useState<string | null>(null);
+  const [noteDialog, setNoteDialog] = useState<{ nodeId: string; noteId: number | null } | null>(
+    null,
+  );
+  const [deletePrompt, setDeletePrompt] = useState<DeletePromptState | null>(null);
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
   const [addDialog, setAddDialog] = useState<AddDialogState | null>(null);
   const [renamingProject, setRenamingProject] = useState(false);
@@ -192,19 +236,93 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     () => scanEntries.filter((entry) => !entry.isDir),
     [scanEntries],
   );
+  const nodeRecords = useMemo(() => nodes.map((node) => node.data.record), [nodes]);
+  const hiddenNodeIds = useMemo(() => getHiddenNodeIds(nodeRecords), [nodeRecords]);
+  const nodeById = useMemo(
+    () => new Map(nodes.map((node) => [node.data.record.id, node])),
+    [nodes],
+  );
   const pickableNodes = useMemo(() => {
     if (!nodePicker) return [];
     const sourceId = nodePicker.sourceId;
+    const sourceRecord = nodeById.get(Number(sourceId))?.data.record;
     return nodes.filter(
-      (node) =>
-        node.id !== sourceId &&
-        !edges.some(
+      (node) => {
+        if (node.id === sourceId) return false;
+        const record = node.data.record;
+        if (hiddenNodeIds.has(record.id)) return false;
+        if (
+          sourceRecord &&
+          (record.parentId === sourceRecord.id || sourceRecord.parentId === record.id)
+        ) {
+          return false;
+        }
+        return !edges.some(
           (edge) =>
             edgePairKey(Number(edge.source), Number(edge.target)) ===
             edgePairKey(Number(node.id), Number(sourceId)),
-        ),
+        );
+      },
     );
-  }, [nodePicker, nodes, edges]);
+  }, [nodePicker, nodes, edges, nodeById, hiddenNodeIds]);
+
+  const hierarchyEdges = useMemo(() => {
+    const result: LinkFlowEdge[] = [];
+    for (const node of nodes) {
+      const record = node.data.record;
+      if (record.parentId === null) continue;
+      if (hiddenNodeIds.has(record.id)) continue;
+      const parent = nodeById.get(record.parentId);
+      if (!parent || !canNodeBeParent(parent.data.record)) continue;
+      if (hiddenNodeIds.has(parent.data.record.id)) continue;
+      result.push(toHierarchyEdge(parent, node));
+    }
+    return result;
+  }, [nodes, nodeById, hiddenNodeIds]);
+
+  const displayNodes = useMemo(
+    () => nodes.filter((node) => !hiddenNodeIds.has(node.data.record.id)),
+    [nodes, hiddenNodeIds],
+  );
+
+  const displayEdges = useMemo(() => {
+    const parentById = new Map(nodeRecords.map((record) => [record.id, record.parentId]));
+    const ordinary = edges.filter((edge) => {
+      const source = Number(edge.source);
+      const target = Number(edge.target);
+      if (hiddenNodeIds.has(source) || hiddenNodeIds.has(target)) return false;
+      if (parentById.get(source) === target || parentById.get(target) === source) return false;
+      return true;
+    });
+    return [...hierarchyEdges, ...ordinary];
+  }, [edges, hierarchyEdges, hiddenNodeIds, nodeRecords]);
+
+  const parentPickerCandidates = useMemo(() => {
+    if (!parentPickerNodeId) return [];
+    const childId = Number(parentPickerNodeId);
+    const child = nodeById.get(childId)?.data.record;
+    if (!child) return [];
+    return nodes.filter((node) => {
+      const record = node.data.record;
+      if (record.id === childId) return false;
+      if (!canNodeBeParent(record)) return false;
+      if (hiddenNodeIds.has(record.id)) return false;
+      if (record.id === child.parentId) return false;
+      return !wouldCreateCycle(nodeRecords, childId, record.id);
+    });
+  }, [parentPickerNodeId, nodes, nodeById, nodeRecords, hiddenNodeIds]);
+
+  const childPickerCandidates = useMemo(() => {
+    if (!childPickerParentId) return [];
+    const parentId = Number(childPickerParentId);
+    return nodes.filter((node) => {
+      const record = node.data.record;
+      if (record.id === parentId) return false;
+      if (hiddenNodeIds.has(record.id)) return false;
+      if (record.parentId !== null) return false;
+      return !wouldCreateCycle(nodeRecords, record.id, parentId);
+    });
+  }, [childPickerParentId, nodes, nodeRecords, hiddenNodeIds]);
 
   useEffect(() => {
     nodesRef.current = nodes;
@@ -213,6 +331,10 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   useEffect(() => {
     edgesRef.current = edges;
   }, [edges]);
+
+  useEffect(() => {
+    notesRef.current = notes;
+  }, [notes]);
 
   useEffect(() => {
     searchCursorRef.current = -1;
@@ -252,7 +374,10 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
 
     const nextBase = changes.applyTo(nodesRef.current);
     const draggedNodes = nextBase.filter((node) => draggedIds.has(node.id));
-    const otherNodes = nextBase.filter((node) => !draggedIds.has(node.id));
+    const hiddenIds = getHiddenNodeIds(nextBase.map((node) => node.data.record));
+    const otherNodes = nextBase.filter(
+      (node) => !draggedIds.has(node.id) && !hiddenIds.has(node.data.record.id),
+    );
     if (draggedNodes.length === 0 || otherNodes.length === 0) {
       commitNodes(nextBase);
       setSnapGuides(null);
@@ -443,45 +568,11 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           return;
         }
 
-        const [storedNodes, storedEdges] = await Promise.all([
+        const [storedNodes, storedEdges, storedNotes] = await Promise.all([
           listNodes(db, projectId),
           listEdges(db, projectId),
+          listNotes(db, projectId),
         ]);
-        let nodeRecords = storedNodes;
-        let edgeRecords = storedEdges;
-
-        // Older builds represented parent/child by containment (parent_id +
-        // relative coordinates). Convert those links to edges once.
-        if (nodeRecords.some((record) => record.parentId !== null)) {
-          const migration = migrateLegacyContainment(nodeRecords);
-          const updates = new Map(migration.nodes.map((update) => [update.id, update]));
-          nodeRecords = nodeRecords.map((record) => {
-            const update = updates.get(record.id);
-            if (!update) return record;
-            return { ...record, x: update.x, y: update.y, parentId: null };
-          });
-          for (const update of migration.nodes) {
-            await updateNodeParent(db, update.id, null, update.x, update.y);
-          }
-          const pairs = new Set(edgeRecords.map((edge) => edgePairKey(edge.source, edge.target)));
-          for (const link of migration.edges) {
-            const key = edgePairKey(link.parentId, link.childId);
-            if (pairs.has(key)) continue;
-            pairs.add(key);
-            try {
-              const record = await insertEdge(db, {
-                projectId,
-                source: link.parentId,
-                target: link.childId,
-                sourceHandle: 'right',
-                targetHandle: 'left',
-              });
-              edgeRecords = [...edgeRecords, record];
-            } catch (error) {
-              toast.push(`迁移连线失败：${String(error)}`, 'error');
-            }
-          }
-        }
 
         if (cancelled) return;
 
@@ -489,12 +580,14 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         setProject(loadedProject);
         setNameDraft(loadedProject.name);
 
-        const flowNodes = nodeRecords.map(toFlowNode);
+        const flowNodes = storedNodes.map(toFlowNode);
         nodesRef.current = flowNodes;
         setNodes(flowNodes);
-        const flowEdges = edgeRecords.map(toFlowEdge);
+        const flowEdges = storedEdges.map(toFlowEdge);
         edgesRef.current = flowEdges;
         setEdges(flowEdges);
+        notesRef.current = storedNotes;
+        setNotes(storedNotes);
 
         await refresh(true);
         if (!cancelled) setLoading(false);
@@ -548,11 +641,131 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
   }
 
+  function toggleCollapsed(nodeId: string) {
+    const db = dbRef.current;
+    const current = nodesRef.current;
+    const node = current.find((item) => item.id === nodeId);
+    if (!db || !node || node.data.record.nodeType === 'file') return;
+    const records = current.map((item) => item.data.record);
+    const hasDescendants = records.some((record) => record.parentId === node.data.record.id);
+    if (!hasDescendants) return;
+    const collapsed = !node.data.record.collapsed;
+    const descendantIds = collapsed
+      ? new Set(getDescendantIds(records, node.data.record.id))
+      : new Set<number>();
+    const next = current.map((item) => {
+      if (item.id === nodeId) {
+        return {
+          ...item,
+          data: { record: { ...item.data.record, collapsed } },
+        };
+      }
+      if (descendantIds.has(item.data.record.id)) return { ...item, selected: false };
+      return item;
+    });
+    nodesRef.current = next;
+    setNodes(next);
+    void updateNodeCollapsed(db, node.data.record.id, collapsed).catch((error: unknown) => {
+      toast.push(`保存收起状态失败：${String(error)}`, 'error');
+    });
+    if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
+  }
+
+  async function assignParent(childId: string, parentId: number) {
+    const db = dbRef.current;
+    if (!db) return;
+    const current = nodesRef.current;
+    const child = current.find((item) => item.id === childId);
+    const parent = current.find((item) => item.data.record.id === parentId);
+    if (!child || !parent) return;
+    if (child.data.record.parentId === parentId) {
+      setParentPickerNodeId(null);
+      return;
+    }
+    const records = current.map((item) => item.data.record);
+    if (!canNodeBeParent(parent.data.record)) {
+      toast.push('文件和图片节点不能作为父节点', 'error');
+      return;
+    }
+    if (wouldCreateCycle(records, child.data.record.id, parentId)) {
+      toast.push('不能把节点归属于它自己的后代', 'error');
+      return;
+    }
+
+    const pairKey = edgePairKey(child.data.record.id, parentId);
+    const relations = edgesRef.current.filter(
+      (edge) =>
+        edgePairKey(Number(edge.source), Number(edge.target)) === pairKey,
+    );
+    try {
+      for (const edge of relations) await deleteEdge(db, Number(edge.id));
+      if (relations.length > 0) {
+        const nextEdges = edgesRef.current.filter(
+          (edge) => !relations.some((removed) => removed.id === edge.id),
+        );
+        edgesRef.current = nextEdges;
+        setEdges(nextEdges);
+        setEditingEdgeId((currentEdgeId) =>
+          currentEdgeId && relations.some((edge) => edge.id === currentEdgeId)
+            ? null
+            : currentEdgeId,
+        );
+      }
+      await updateNodeParentId(db, child.data.record.id, parentId);
+      const parentWasCollapsed = parent.data.record.collapsed;
+      if (parentWasCollapsed) await updateNodeCollapsed(db, parentId, false);
+      const next = nodesRef.current.map((item) => {
+        if (item.id === childId) {
+          return {
+            ...item,
+            data: {
+              record: { ...item.data.record, parentId },
+            },
+          };
+        }
+        if (item.data.record.id === parentId && parentWasCollapsed) {
+          return {
+            ...item,
+            data: { record: { ...item.data.record, collapsed: false } },
+          };
+        }
+        return item;
+      });
+      nodesRef.current = next;
+      setNodes(next);
+      if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
+    } catch (error) {
+      toast.push(`保存归属失败：${String(error)}`, 'error');
+    } finally {
+      setParentPickerNodeId(null);
+    }
+  }
+
+  function clearParent(childId: string) {
+    const db = dbRef.current;
+    if (!db) return;
+    const child = nodesRef.current.find((item) => item.id === childId);
+    if (!child || child.data.record.parentId === null) return;
+    const next = nodesRef.current.map((item) =>
+      item.id === childId
+        ? { ...item, data: { record: { ...item.data.record, parentId: null } } }
+        : item,
+    );
+    nodesRef.current = next;
+    setNodes(next);
+    void updateNodeParentId(db, child.data.record.id, null).catch((error: unknown) => {
+      toast.push(`解除归属失败：${String(error)}`, 'error');
+    });
+    if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
+  }
+
   function updateLabel(edgeId: string, label: string) {
     const db = dbRef.current;
     if (!db) return;
     const next = edgesRef.current.map((edge) =>
-      edge.id === edgeId ? { ...edge, data: { label } } : edge,
+      edge.id === edgeId
+        ? { ...edge, data: { label, kind: edge.data?.kind ?? 'relation' } }
+        : edge,
     );
     edgesRef.current = next;
     setEdges(next);
@@ -575,6 +788,57 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     setNodes(next);
     void updateNodeWidth(db, Number(nodeId), clamped).catch((error: unknown) => {
       toast.push(`保存图片尺寸失败：${String(error)}`, 'error');
+    });
+    if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
+  }
+
+  function commitNotes(next: NoteRecord[]) {
+    notesRef.current = next;
+    setNotes(next);
+  }
+
+  function openNoteEditor(nodeId: string, noteId?: number) {
+    const node = nodesRef.current.find((item) => item.id === nodeId);
+    if (!node || node.data.record.nodeType !== 'file') return;
+    const note = noteId === undefined ? null : notesRef.current.find((item) => item.id === noteId);
+    if (noteId !== undefined && !note) return;
+    setMenu(null);
+    setNoteDialog({ nodeId, noteId: noteId ?? null });
+  }
+
+  async function saveNote(title: string, content: NoteContent): Promise<void> {
+    const db = dbRef.current;
+    if (!db || !noteDialog) throw new Error('说明编辑窗口已失效');
+    const now = Date.now();
+    try {
+      if (noteDialog.noteId !== null) {
+        const updated = await updateNodeNote(db, noteDialog.noteId, title, content, now);
+        commitNotes(
+          notesRef.current.map((note) => (note.id === updated.id ? updated : note)),
+        );
+      } else {
+        const created = await insertNodeNote(db, {
+          nodeId: Number(noteDialog.nodeId),
+          title,
+          content,
+          now,
+        });
+        commitNotes([...notesRef.current, created]);
+      }
+      if (projectRef.current) void touchProject(db, projectRef.current.id, now);
+    } catch (error) {
+      toast.push(`保存说明卡片失败：${String(error)}`, 'error');
+      throw error;
+    }
+  }
+
+  function removeNote(noteId: number) {
+    const db = dbRef.current;
+    if (!db) return;
+    commitNotes(notesRef.current.filter((note) => note.id !== noteId));
+    if (noteDialog?.noteId === noteId) setNoteDialog(null);
+    void deleteNodeNote(db, noteId).catch((error: unknown) => {
+      toast.push(`删除说明卡片失败：${String(error)}`, 'error');
     });
     if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
   }
@@ -642,8 +906,9 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
 
   /**
    * Create parent nodes for every folder and file nodes for every file under
-   * `folderPath`, then connect each folder parent to its direct children with
-   * edges. Nodes are laid out as a left-to-right tree around the drop point.
+   * `folderPath` and make each folder the single ownership parent of its direct
+   * contents. The solid parent/child lines are derived from those parent ids.
+   * Nodes are laid out as a left-to-right tree around the drop point.
    */
   async function expandFolder(folderPath: string, folderName: string, dropPoint: XYPosition) {
     const db = dbRef.current;
@@ -683,7 +948,6 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     const blockedPaths = new Set<string>();
     const createdByPath = new Map<string, number>();
     const createdNodes: NodeRecord[] = [];
-    const createdEdges: LinkFlowEdge[] = [];
 
     for (const placed of layout.nodes) {
       if (placed.parentPath !== null) {
@@ -697,12 +961,19 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         continue;
       }
       const origin = isPathInside(currentProject.rootPath, placed.path) ? 'project' : 'external';
+      const parentId =
+        placed.parentPath === null ? null : (createdByPath.get(placed.parentPath) ?? null);
+      if (placed.parentPath !== null && parentId === null) {
+        blockedPaths.add(placed.path);
+        continue;
+      }
       try {
         const record = await insertNode(db, {
           projectId: currentProject.id,
           nodeType: placed.kind === 'parent' ? 'parent' : 'file',
           path: placed.path,
           origin,
+          parentId,
           name: placed.name,
           extension: placed.extension,
           size: placed.size,
@@ -714,27 +985,6 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         knownPaths.add(placed.path);
         createdByPath.set(placed.path, record.id);
         createdNodes.push(record);
-
-        if (placed.parentPath !== null) {
-          const parentId = createdByPath.get(placed.parentPath);
-          if (parentId === undefined) {
-            blockedPaths.add(placed.path);
-            continue;
-          }
-          try {
-            const edge = await insertEdge(db, {
-              projectId: currentProject.id,
-              source: parentId,
-              target: record.id,
-              sourceHandle: 'right',
-              targetHandle: 'left',
-              label: '',
-            });
-            createdEdges.push(toFlowEdge(edge));
-          } catch (error) {
-            toast.push(`创建连线失败：${String(error)}`, 'error');
-          }
-        }
       } catch (error) {
         blockedPaths.add(placed.path);
         toast.push(`展开 ${placed.name} 失败：${String(error)}`, 'error');
@@ -744,12 +994,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     if (createdNodes.length > 0) {
       commitNodes([...nodesRef.current, ...createdNodes.map(toFlowNode)]);
     }
-    if (createdEdges.length > 0) {
-      const nextEdges = [...edgesRef.current, ...createdEdges];
-      edgesRef.current = nextEdges;
-      setEdges(nextEdges);
-    }
-    if (createdNodes.length > 0 || createdEdges.length > 0) {
+    if (createdNodes.length > 0) {
       void touchProject(db, currentProject.id, Date.now());
     }
     const skipped = total - createdNodes.length;
@@ -884,6 +1129,13 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     const sourceNode = nodesRef.current.find((node) => node.id === sourceId);
     const targetNode = nodesRef.current.find((node) => node.id === targetId);
     if (!sourceNode || !targetNode) return false;
+    if (
+      sourceNode.data.record.parentId === targetNode.data.record.id ||
+      targetNode.data.record.parentId === sourceNode.data.record.id
+    ) {
+      toast.push('父子节点之间已经由实线连接，不能再添加普通连线');
+      return false;
+    }
 
     const targetToRight = targetNode.position.x >= sourceNode.position.x;
     const sourceHandle = sourceHandleId ?? (targetToRight ? 'right' : 'left');
@@ -920,6 +1172,15 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   function isValidConnection(connection: Edge | Connection): boolean {
     if (!connection.source || !connection.target) return false;
     if (connection.source === connection.target) return false;
+    const sourceNode = nodesRef.current.find((node) => node.id === connection.source);
+    const targetNode = nodesRef.current.find((node) => node.id === connection.target);
+    if (!sourceNode || !targetNode) return false;
+    if (
+      sourceNode.data.record.parentId === targetNode.data.record.id ||
+      targetNode.data.record.parentId === sourceNode.data.record.id
+    ) {
+      return false;
+    }
     return !edgesRef.current.some(
       (edge) =>
         edgePairKey(Number(edge.source), Number(edge.target)) ===
@@ -1032,70 +1293,166 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
 
   // ------------------------------------------------------------- deleting
 
-  async function deleteNodesFromCanvas(deleted: FileFlowNode[]) {
-    const db = dbRef.current;
-    if (!db) return;
-    const deletedIds = new Set(deleted.map((node) => node.data.record.id));
-    const nextNodes = nodesRef.current.filter(
-      (node) => !deletedIds.has(node.data.record.id),
-    );
-    nodesRef.current = nextNodes;
-    setNodes(nextNodes);
+  function requestRemoveChoice(selected: FileFlowNode[]): Promise<RemoveNodesChoice> {
+    const records = nodesRef.current.map((node) => node.data.record);
+    const selectedIds = new Set(selected.map((node) => node.data.record.id));
+    const extraDescendants = new Set<number>();
+    for (const node of selected) {
+      for (const id of getDescendantIds(records, node.data.record.id)) {
+        if (!selectedIds.has(id)) extraDescendants.add(id);
+      }
+    }
+    if (extraDescendants.size === 0) return Promise.resolve('selected');
+    if (deletePromptResolverRef.current) return Promise.resolve('cancel');
 
+    const nodesWithDescendants = selected.filter((node) =>
+      getDescendantIds(records, node.data.record.id).some((id) => !selectedIds.has(id)),
+    ).length;
+    return new Promise((resolve) => {
+      deletePromptResolverRef.current = resolve;
+      setDeletePrompt({
+        selectedCount: selected.length,
+        nodesWithDescendants,
+        descendantCount: extraDescendants.size,
+      });
+    });
+  }
+
+  function resolveRemoveChoice(choice: RemoveNodesChoice) {
+    const resolve = deletePromptResolverRef.current;
+    deletePromptResolverRef.current = null;
+    setDeletePrompt(null);
+    resolve?.(choice);
+  }
+
+  async function deleteNodesWithChoice(
+    selected: FileFlowNode[],
+    choice: Exclude<RemoveNodesChoice, 'cancel'>,
+  ): Promise<void> {
+    const db = dbRef.current;
+    if (!db || selected.length === 0) return;
+    const current = nodesRef.current;
+    const records = current.map((node) => node.data.record);
+    const deleteIds = new Set(selected.map((node) => node.data.record.id));
+    if (choice === 'all') {
+      for (const node of selected) {
+        for (const id of getDescendantIds(records, node.data.record.id)) deleteIds.add(id);
+      }
+    }
+
+    const survivors = current
+      .filter((node) => !deleteIds.has(node.data.record.id))
+      .map((node) => {
+        const parentId = node.data.record.parentId;
+        if (parentId === null || !deleteIds.has(parentId)) return node;
+        return {
+          ...node,
+          data: { record: { ...node.data.record, parentId: null } },
+        };
+      });
     const nextEdges = edgesRef.current.filter(
-      (edge) =>
-        !deletedIds.has(Number(edge.source)) && !deletedIds.has(Number(edge.target)),
+      (edge) => !deleteIds.has(Number(edge.source)) && !deleteIds.has(Number(edge.target)),
     );
+    nodesRef.current = survivors;
+    setNodes(survivors);
     edgesRef.current = nextEdges;
     setEdges(nextEdges);
+    commitNotes(notesRef.current.filter((note) => !deleteIds.has(note.nodeId)));
+    setEditingNodeId((currentId) =>
+      currentId && deleteIds.has(Number(currentId)) ? null : currentId,
+    );
+    setRenamingNodeId((currentId) =>
+      currentId && deleteIds.has(Number(currentId)) ? null : currentId,
+    );
+    setEditingEdgeId((currentId) =>
+      currentId && !nextEdges.some((edge) => edge.id === currentId) ? null : currentId,
+    );
+    if (parentPickerNodeId && deleteIds.has(Number(parentPickerNodeId))) {
+      setParentPickerNodeId(null);
+    }
+    if (noteDialog && deleteIds.has(Number(noteDialog.nodeId))) setNoteDialog(null);
 
-    for (const node of deleted) {
+    for (const id of deleteIds) {
       try {
-        await deleteNode(db, node.data.record.id);
+        await deleteNode(db, id);
       } catch (error) {
         toast.push(`删除节点失败：${String(error)}`, 'error');
       }
     }
-    setEditingNodeId((current) =>
-      current && deletedIds.has(Number(current)) ? null : current,
-    );
-    setRenamingNodeId((current) =>
-      current && deletedIds.has(Number(current)) ? null : current,
-    );
     if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
   }
 
-  async function handleEdgesDelete(deleted: LinkFlowEdge[]) {
-    const db = dbRef.current;
-    if (!db) return;
-    try {
-      for (const edge of deleted) await deleteEdge(db, Number(edge.id));
-    } catch (error) {
-      toast.push(`删除连线失败：${String(error)}`, 'error');
-    }
-    if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
-    if (editingEdgeId && deleted.some((edge) => edge.id === editingEdgeId)) {
-      setEditingEdgeId(null);
-    }
+  async function removeNodesWithPrompt(selected: FileFlowNode[]) {
+    const choice = await requestRemoveChoice(selected);
+    if (choice === 'cancel') return;
+    await deleteNodesWithChoice(selected, choice);
   }
 
   function removeNode(nodeId: string) {
     const node = nodesRef.current.find((item) => item.id === nodeId);
     if (!node) return;
-    void deleteNodesFromCanvas([node]);
+    void removeNodesWithPrompt([node]);
   }
 
-  function removeEdge(edgeId: string) {
+  async function deleteEdgeNow(edgeId: string) {
     const db = dbRef.current;
     if (!db) return;
+    if (!edgesRef.current.some((edge) => edge.id === edgeId)) return;
     const nextEdges = edgesRef.current.filter((edge) => edge.id !== edgeId);
     edgesRef.current = nextEdges;
     setEdges(nextEdges);
     setEditingEdgeId((current) => (current === edgeId ? null : current));
-    void deleteEdge(db, Number(edgeId)).catch((error: unknown) => {
+    try {
+      await deleteEdge(db, Number(edgeId));
+    } catch (error) {
       toast.push(`删除连线失败：${String(error)}`, 'error');
-    });
+    }
     if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
+  }
+
+  function removeEdge(edgeId: string) {
+    void deleteEdgeNow(edgeId);
+  }
+
+  async function handleBeforeDelete({
+    nodes: selectedNodes,
+    edges: selectedEdges,
+  }: {
+    nodes: FileFlowNode[];
+    edges: LinkFlowEdge[];
+  }): Promise<boolean> {
+    if (deletePromptResolverRef.current) return false;
+    if (
+      noteDialog ||
+      parentPickerNodeId ||
+      childPickerParentId ||
+      nodePicker ||
+      addDialog ||
+      lightbox ||
+      connectionMenu ||
+      menu ||
+      renamingProject
+    ) {
+      return false;
+    }
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      active.closest('input, textarea, select, [contenteditable="true"]')
+    ) {
+      return false;
+    }
+
+    const ordinaryEdges = selectedEdges.filter((edge) => edge.data?.kind !== 'hierarchy');
+    if (selectedNodes.length > 0) {
+      const choice = await requestRemoveChoice(selectedNodes);
+      if (choice === 'cancel') return false;
+      await deleteNodesWithChoice(selectedNodes, choice);
+      for (const edge of ordinaryEdges) await deleteEdgeNow(edge.id);
+    } else if (ordinaryEdges.length > 0) {
+      for (const edge of ordinaryEdges) await deleteEdgeNow(edge.id);
+    }
+    return false;
   }
 
   async function persistPositions(list: FileFlowNode[]) {
@@ -1183,6 +1540,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   }
 
   function startEditingEdgeLabel(edgeId: string) {
+    if (!edgesRef.current.some((edge) => edge.id === edgeId)) return;
     setRenamingNodeId(null);
     setEditingNodeId(null);
     setEditingEdgeId(edgeId);
@@ -1206,6 +1564,28 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     searchCursorRef.current = nextIndex;
     const node = matches[nextIndex];
     const record = node.data.record;
+    const db = dbRef.current;
+    const records = nodesRef.current.map((item) => item.data.record);
+    const ancestors = getAncestorIds(records, record.id);
+    const collapsedAncestors = ancestors.filter(
+      (ancestorId) => records.find((item) => item.id === ancestorId)?.collapsed,
+    );
+    if (db && collapsedAncestors.length > 0) {
+      const collapsedSet = new Set(collapsedAncestors);
+      const next = nodesRef.current.map((item) =>
+        collapsedSet.has(item.data.record.id)
+          ? { ...item, data: { record: { ...item.data.record, collapsed: false } } }
+          : item,
+      );
+      nodesRef.current = next;
+      setNodes(next);
+      for (const ancestorId of collapsedAncestors) {
+        void updateNodeCollapsed(db, ancestorId, false).catch((error: unknown) => {
+          toast.push(`展开节点失败：${String(error)}`, 'error');
+        });
+      }
+      if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
+    }
     const width =
       record.nodeType === 'file' ? record.width ?? FILE_NODE_WIDTH : FILE_NODE_WIDTH;
     const height =
@@ -1248,54 +1628,90 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     }
   }
 
+  function openParentPicker(nodeId: string) {
+    setParentPickerNodeId(nodeId);
+    setMenu(null);
+  }
+
   function buildMenuItems(current: MenuState): ContextMenuItem[] {
     if (current.kind === 'node') {
       const node = nodesRef.current.find((item) => item.id === current.nodeId);
-      if (node?.data.record.nodeType === 'parent') {
-        return [
+      if (!node) return [];
+      const record = node.data.record;
+      const isFile = record.nodeType === 'file';
+      const items: ContextMenuItem[] = [];
+      if (isFile) {
+        items.push(
           {
-            label: '重命名',
-            icon: <Pencil size={15} />,
-            onSelect: () => startRenamingNode(current.nodeId),
+            label: '打开',
+            icon: <ExternalLink size={15} />,
+            onSelect: () => void openFile(current.nodeId),
           },
           {
-            label: '编辑说明',
-            icon: <Pencil size={15} />,
-            onSelect: () => startEditingDescription(current.nodeId),
+            label: '在访达 / 资源管理器中显示',
+            icon: <FolderOpen size={15} />,
+            onSelect: () => void revealFile(current.nodeId),
           },
-          {
-            label: '移除节点',
-            icon: <Trash2 size={15} />,
-            danger: true,
-            onSelect: () => removeNode(current.nodeId),
-          },
-        ];
+        );
       }
-      return [
+      items.push(
         {
-          label: '打开',
-          icon: <ExternalLink size={15} />,
-          onSelect: () => void openFile(current.nodeId),
-        },
-        {
-          label: '在访达 / 资源管理器中显示',
-          icon: <FolderOpen size={15} />,
-          onSelect: () => void revealFile(current.nodeId),
+          label: '重命名',
+          icon: <Pencil size={15} />,
+          onSelect: () => startRenamingNode(current.nodeId),
         },
         {
           label: '编辑说明',
           icon: <Pencil size={15} />,
           onSelect: () => startEditingDescription(current.nodeId),
         },
-        {
-          label: '移除节点',
-          icon: <Trash2 size={15} />,
-          danger: true,
-          onSelect: () => removeNode(current.nodeId),
-        },
-      ];
+      );
+      if (isFile) {
+        items.push({
+          label: '添加说明卡片',
+          icon: <StickyNote size={15} />,
+          onSelect: () => openNoteEditor(current.nodeId),
+        });
+      } else {
+        items.push({
+          label: '添加子节点…',
+          icon: <Plus size={15} />,
+          onSelect: () => {
+            setChildPickerParentId(current.nodeId);
+            setMenu(null);
+          },
+        });
+      }
+      if (record.parentId === null) {
+        items.push({
+          label: '归属到父节点…',
+          icon: <GitBranch size={15} />,
+          onSelect: () => openParentPicker(current.nodeId),
+        });
+      } else {
+        items.push(
+          {
+            label: '更改父节点…',
+            icon: <GitBranch size={15} />,
+            onSelect: () => openParentPicker(current.nodeId),
+          },
+          {
+            label: '解除归属',
+            icon: <Unlink size={15} />,
+            onSelect: () => clearParent(current.nodeId),
+          },
+        );
+      }
+      items.push({
+        label: '移除节点',
+        icon: <Trash2 size={15} />,
+        danger: true,
+        onSelect: () => removeNode(current.nodeId),
+      });
+      return items;
     }
     if (current.kind === 'edge') {
+      if (!edgesRef.current.some((edge) => edge.id === current.edgeId)) return [];
       return [
         {
           label: '编辑连线说明',
@@ -1387,6 +1803,18 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     stopRenamingNode: () => setRenamingNodeId(null),
     updateNodeName: updateName,
     resizeImageNode,
+    hasChildren: (nodeId) =>
+      nodesRef.current.some((node) => node.data.record.parentId === Number(nodeId)),
+    descendantCount: (nodeId) =>
+      getDescendantIds(
+        nodesRef.current.map((node) => node.data.record),
+        Number(nodeId),
+      ).length,
+    toggleCollapsed,
+    noteCount: (nodeId) =>
+      notesRef.current.filter((note) => note.nodeId === Number(nodeId)).length,
+    openNoteEditor,
+    removeNote,
     startEditingEdgeLabel,
     stopEditingEdgeLabel: () => setEditingEdgeId(null),
     updateEdgeLabel: updateLabel,
@@ -1396,6 +1824,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       setMenu({ kind: 'node', nodeId, x: clientX, y: clientY });
     },
     openEdgeMenu: (edgeId, clientX, clientY) => {
+      if (!edgesRef.current.some((edge) => edge.id === edgeId)) return;
       setConnectionMenu(null);
       setMenu({ kind: 'edge', edgeId, x: clientX, y: clientY });
     },
@@ -1409,6 +1838,17 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const matchCount = query.trim()
     ? nodes.filter((node) => nodeMatchesQuery(node.data.record, query)).length
     : 0;
+  const noteDialogNode = noteDialog ? nodeById.get(Number(noteDialog.nodeId)) : null;
+  const noteDialogNote =
+    noteDialog && noteDialog.noteId !== null
+      ? (notes.find((note) => note.id === noteDialog.noteId) ?? null)
+      : null;
+  const parentPickerNode = parentPickerNodeId
+    ? nodeById.get(Number(parentPickerNodeId))
+    : null;
+  const childPickerParent = childPickerParentId
+    ? nodeById.get(Number(childPickerParentId))
+    : null;
 
   return (
     <BoardContext.Provider value={boardActions}>
@@ -1519,8 +1959,9 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
               </div>
             )}
             <CanvasBoard
-              nodes={nodes}
-              edges={edges}
+              nodes={displayNodes}
+              edges={displayEdges}
+              notes={notes}
               snapGuides={snapGuides}
               onNodesChange={handleNodesChange}
               onEdgesChange={(changes) => {
@@ -1542,8 +1983,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
               onConnectEnd={(event, state) => handleConnectionEnd(event, state)}
               onNodeDragStop={(_event, _node, dragged) => finishNodeDrag(dragged)}
               onSelectionDragStop={(_event, dragged) => finishNodeDrag(dragged)}
-              onNodesDelete={(deleted) => void deleteNodesFromCanvas(deleted)}
-              onEdgesDelete={(deleted) => void handleEdgesDelete(deleted)}
+              onBeforeDelete={handleBeforeDelete}
               isValidConnection={isValidConnection}
               onAddPaths={(paths, position) => void addPaths(paths, position)}
             />
@@ -1577,6 +2017,52 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
               if (draft) void addEdgeToCanvas(draft.sourceId, nodeId, draft.sourceHandleId, null);
             }}
             onClose={() => setNodePicker(null)}
+          />
+        )}
+
+        {parentPickerNodeId && (
+          <NodePickerDialog
+            nodes={parentPickerCandidates}
+            title={`为「${parentPickerNode?.data.record.name ?? '节点'}」选择父节点`}
+            emptyText="没有可选的父节点，请先创建一个文字节点。"
+            onPick={(parentId) => {
+              const childId = parentPickerNodeId;
+              setParentPickerNodeId(null);
+              if (childId) void assignParent(childId, Number(parentId));
+            }}
+            onClose={() => setParentPickerNodeId(null)}
+          />
+        )}
+
+        {childPickerParentId && (
+          <NodePickerDialog
+            nodes={childPickerCandidates}
+            title={`为「${childPickerParent?.data.record.name ?? '节点'}」添加子节点`}
+            emptyText="没有可添加为子节点的节点。"
+            onPick={(childId) => {
+              const parentId = childPickerParentId;
+              setChildPickerParentId(null);
+              if (parentId) void assignParent(childId, Number(parentId));
+            }}
+            onClose={() => setChildPickerParentId(null)}
+          />
+        )}
+
+        {deletePrompt && (
+          <RemoveNodesDialog
+            selectedCount={deletePrompt.selectedCount}
+            nodesWithDescendants={deletePrompt.nodesWithDescendants}
+            descendantCount={deletePrompt.descendantCount}
+            onChoose={resolveRemoveChoice}
+          />
+        )}
+
+        {noteDialog && noteDialogNode && (
+          <NoteEditorDialog
+            nodeName={noteDialogNode.data.record.name}
+            note={noteDialogNote}
+            onSave={saveNote}
+            onClose={() => setNoteDialog(null)}
           />
         )}
 

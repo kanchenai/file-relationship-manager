@@ -13,6 +13,7 @@ import {
   type NodeTypes,
   type OnConnectEnd,
   type OnConnectStart,
+  type OnBeforeDelete,
   type OnEdgesChange,
   type OnNodeDrag,
   type OnNodesChange,
@@ -20,12 +21,14 @@ import {
   type XYPosition,
 } from '@xyflow/react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FileFlowNode, LinkFlowEdge } from '../lib/flow';
 import type { SnapGuides } from '../lib/snapping';
+import type { NoteRecord } from '../lib/types';
 import { useBoard } from './BoardContext';
 import { FileNode } from './FileNode';
 import { LinkEdge } from './LinkEdge';
+import { NoteCardsLayer, type NoteGroup } from './NoteCardsLayer';
 import { ParentNode } from './ParentNode';
 
 const nodeTypes = { file: FileNode, parent: ParentNode } satisfies NodeTypes;
@@ -42,13 +45,13 @@ export interface CanvasBoardProps {
   onConnect: (connection: Connection) => void;
   onNodeDragStop: OnNodeDrag<FileFlowNode>;
   onSelectionDragStop: SelectionDragHandler<FileFlowNode>;
-  onNodesDelete: (nodes: FileFlowNode[]) => void;
-  onEdgesDelete: (edges: LinkFlowEdge[]) => void;
+  onBeforeDelete: OnBeforeDelete<FileFlowNode, LinkFlowEdge>;
   isValidConnection: (connection: Edge | Connection) => boolean;
   onAddPaths: (paths: string[], position: XYPosition) => void;
   onConnectStart: OnConnectStart;
   onConnectEnd: OnConnectEnd;
   snapGuides: SnapGuides | null;
+  notes: NoteRecord[];
 }
 
 export function CanvasBoard({
@@ -59,17 +62,48 @@ export function CanvasBoard({
   onConnect,
   onNodeDragStop,
   onSelectionDragStop,
-  onNodesDelete,
-  onEdgesDelete,
+  onBeforeDelete,
   isValidConnection,
   onAddPaths,
   onConnectStart,
   onConnectEnd,
   snapGuides,
+  notes,
 }: CanvasBoardProps) {
   const board = useBoard();
   const { screenToFlowPosition } = useReactFlow();
   const addPathsRef = useRef(onAddPaths);
+  const [raisedNoteNodeId, setRaisedNoteNodeId] = useState<string | null>(null);
+  const lowerNoteTimerRef = useRef<number | null>(null);
+  const noteGroups = useMemo<NoteGroup[]>(() => {
+    const groups = new Map<string, NoteRecord[]>();
+    for (const note of notes) {
+      const list = groups.get(String(note.nodeId));
+      if (list) list.push(note);
+      else groups.set(String(note.nodeId), [note]);
+    }
+    return Array.from(groups, ([nodeId, nodeNotes]) => ({ nodeId, notes: nodeNotes }));
+  }, [notes]);
+
+  const cancelLowerNotes = () => {
+    if (lowerNoteTimerRef.current !== null) {
+      window.clearTimeout(lowerNoteTimerRef.current);
+      lowerNoteTimerRef.current = null;
+    }
+  };
+  const raiseNoteNode = (nodeId: string) => {
+    cancelLowerNotes();
+    setRaisedNoteNodeId(nodeId);
+  };
+  const scheduleLowerNotes = () => {
+    cancelLowerNotes();
+    lowerNoteTimerRef.current = window.setTimeout(() => {
+      setRaisedNoteNodeId(null);
+      lowerNoteTimerRef.current = null;
+    }, 180);
+  };
+
+  useEffect(() => () => cancelLowerNotes(), []);
   addPathsRef.current = onAddPaths;
   const screenToFlowRef = useRef(screenToFlowPosition);
   screenToFlowRef.current = screenToFlowPosition;
@@ -118,10 +152,11 @@ export function CanvasBoard({
         onConnect={onConnect}
         onConnectStart={onConnectStart}
         onConnectEnd={onConnectEnd}
+        onNodeMouseEnter={(_event, node) => raiseNoteNode(node.id)}
+        onNodeMouseLeave={() => scheduleLowerNotes()}
         onNodeDragStop={onNodeDragStop}
         onSelectionDragStop={onSelectionDragStop}
-        onNodesDelete={onNodesDelete}
-        onEdgesDelete={onEdgesDelete}
+        onBeforeDelete={onBeforeDelete}
         isValidConnection={isValidConnection}
         connectionMode={ConnectionMode.Loose}
         selectionMode={SelectionMode.Partial}
@@ -168,6 +203,12 @@ export function CanvasBoard({
               style={{ top: snapGuides.horizontal }}
             />
           )}
+          <NoteCardsLayer
+            groups={noteGroups}
+            raisedNodeId={raisedNoteNodeId}
+            onRaise={raiseNoteNode}
+            onScheduleLower={scheduleLowerNotes}
+          />
         </ViewportPortal>
         <Controls showInteractive={false} position="bottom-right" />
       </ReactFlow>

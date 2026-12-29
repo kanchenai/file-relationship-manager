@@ -20,6 +20,7 @@ export function LinkEdge({
   data,
 }: EdgeProps<LinkFlowEdge>) {
   const board = useBoard();
+  const isHierarchy = data?.kind === 'hierarchy';
   const editing = board.editingEdgeId === id;
   const label = data?.label ?? '';
   const [draft, setDraft] = useState(label);
@@ -51,13 +52,14 @@ export function LinkEdge({
       <BaseEdge
         id={id}
         path={edgePath}
-        interactionWidth={24}
+        interactionWidth={isHierarchy ? 0 : 24}
         style={{
-          stroke: selected || editing ? '#38bdf8' : '#64748b',
-          strokeWidth: selected || editing ? 2 : 1.5,
+          stroke: selected || editing ? '#38bdf8' : isHierarchy ? '#8fb3d9' : '#5f7896',
+          strokeWidth: selected || editing ? 2 : isHierarchy ? 1.8 : 1.5,
+          strokeDasharray: isHierarchy ? undefined : '6 5',
         }}
       />
-      {(editing || label) && (
+      {!isHierarchy && (editing || label) && (
         <EdgeLabelRenderer>
           <div
             className="edge-label"

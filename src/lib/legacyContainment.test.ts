@@ -20,6 +20,7 @@ function node(
     height: null,
     description: '',
     missing: false,
+    collapsed: false,
     ...partial,
   };
 }

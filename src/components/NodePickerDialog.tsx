@@ -7,11 +7,19 @@ import { FileKindIcon } from './FileKindIcon';
 
 interface NodePickerDialogProps {
   nodes: FileFlowNode[];
+  title?: string;
+  emptyText?: string;
   onPick(nodeId: string): void;
   onClose(): void;
 }
 
-export function NodePickerDialog({ nodes, onPick, onClose }: NodePickerDialogProps) {
+export function NodePickerDialog({
+  nodes,
+  title = '连接到已有节点',
+  emptyText = '没有可连接的节点',
+  onPick,
+  onClose,
+}: NodePickerDialogProps) {
   const [filter, setFilter] = useState('');
 
   useEffect(() => {
@@ -35,7 +43,7 @@ export function NodePickerDialog({ nodes, onPick, onClose }: NodePickerDialogPro
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="modal-header">
-          <h2>连接到已有节点</h2>
+          <h2>{title}</h2>
           <button className="icon-btn" onClick={onClose} title="关闭" type="button">
             <X size={18} />
           </button>
@@ -51,7 +59,7 @@ export function NodePickerDialog({ nodes, onPick, onClose }: NodePickerDialogPro
         </div>
         <div className="node-pick-list">
           {filtered.length === 0 ? (
-            <div className="file-pick-empty">没有可连接的节点</div>
+            <div className="file-pick-empty">{emptyText}</div>
           ) : (
             filtered.map((node) => (
               <button

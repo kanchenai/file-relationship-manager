@@ -2,6 +2,8 @@ import { canonicalPair } from '../lib/edges';
 import type {
   EdgeRecord,
   FileOrigin,
+  NoteContent,
+  NoteRecord,
   NodeRecord,
   NodeType,
   ProjectRecord,
@@ -35,6 +37,7 @@ interface NodeRow {
   height: number | null;
   description: string;
   missing: number;
+  collapsed: number;
 }
 
 interface EdgeRow {
@@ -45,6 +48,16 @@ interface EdgeRow {
   sourceHandle: string | null;
   targetHandle: string | null;
   label: string;
+}
+
+interface NoteRow {
+  id: number;
+  nodeId: number;
+  title: string;
+  contentJson: string;
+  sortOrder: number;
+  createdAt: number;
+  updatedAt: number;
 }
 
 function mapProject(row: ProjectRow): ProjectRecord {
@@ -75,6 +88,7 @@ function mapNode(row: NodeRow): NodeRecord {
     height: row.height === null || row.height === undefined ? null : Number(row.height),
     description: row.description,
     missing: Boolean(row.missing),
+    collapsed: Boolean(row.collapsed),
   };
 }
 
@@ -87,6 +101,51 @@ function mapEdge(row: EdgeRow): EdgeRecord {
     sourceHandle: row.sourceHandle,
     targetHandle: row.targetHandle,
     label: row.label,
+  };
+}
+
+function parseNoteContent(raw: string): NoteContent {
+  try {
+    const parsed = JSON.parse(raw) as Partial<NoteContent> | null;
+    if (parsed && parsed.version === 1) {
+      if (parsed.kind === 'text' && typeof parsed.text === 'string') {
+        return { version: 1, kind: 'text', text: parsed.text };
+      }
+      if (parsed.kind === 'steps' && Array.isArray(parsed.steps)) {
+        return {
+          version: 1,
+          kind: 'steps',
+          steps: parsed.steps
+            .filter(
+              (step): step is { id: string; text: string; done?: boolean } =>
+                Boolean(step) &&
+                typeof step.id === 'string' &&
+                typeof step.text === 'string' &&
+                (step.done === undefined || typeof step.done === 'boolean'),
+            )
+            .map((step) => ({
+              id: step.id,
+              text: step.text,
+              ...(step.done === undefined ? {} : { done: step.done }),
+            })),
+        };
+      }
+    }
+  } catch {
+    // Fall back to the raw text below for manually edited/corrupted rows.
+  }
+  return { version: 1, kind: 'text', text: raw };
+}
+
+function mapNote(row: NoteRow): NoteRecord {
+  return {
+    id: Number(row.id),
+    nodeId: Number(row.nodeId),
+    title: row.title,
+    content: parseNoteContent(row.contentJson),
+    sortOrder: Number(row.sortOrder),
+    createdAt: Number(row.createdAt),
+    updatedAt: Number(row.updatedAt),
   };
 }
 
@@ -146,6 +205,10 @@ export async function touchProject(db: SqlDb, id: number, now: number): Promise<
 }
 
 export async function deleteProject(db: SqlDb, id: number): Promise<void> {
+  await db.execute(
+    'DELETE FROM node_notes WHERE node_id IN (SELECT id FROM nodes WHERE project_id = $1)',
+    [id],
+  );
   await db.execute('DELETE FROM edges WHERE project_id = $1', [id]);
   await db.execute('DELETE FROM nodes WHERE project_id = $1', [id]);
   await db.execute('DELETE FROM projects WHERE id = $1', [id]);
@@ -173,7 +236,7 @@ export interface NewNodeInput {
 
 const NODE_COLUMNS = `id, project_id AS projectId, node_type AS nodeType, path, origin,
   parent_id AS parentId, name, extension, size, mtime, x, y, width, height,
-  description, missing`;
+  description, missing, collapsed`;
 
 export async function getNode(db: SqlDb, id: number): Promise<NodeRecord | null> {
   const rows = await db.select<NodeRow[]>(
@@ -250,17 +313,21 @@ export async function updateNodeMetrics(
   ]);
 }
 
-export async function updateNodeParent(
+/** Set or clear a node's single ownership parent without touching position. */
+export async function updateNodeParentId(
   db: SqlDb,
   id: number,
   parentId: number | null,
-  x: number,
-  y: number,
 ): Promise<void> {
-  await db.execute(
-    'UPDATE nodes SET parent_id = $1, x = $2, y = $3 WHERE id = $4',
-    [parentId, x, y, id],
-  );
+  await db.execute('UPDATE nodes SET parent_id = $1 WHERE id = $2', [parentId, id]);
+}
+
+export async function updateNodeCollapsed(
+  db: SqlDb,
+  id: number,
+  collapsed: boolean,
+): Promise<void> {
+  await db.execute('UPDATE nodes SET collapsed = $1 WHERE id = $2', [collapsed ? 1 : 0, id]);
 }
 
 export async function updateNodeName(db: SqlDb, id: number, name: string): Promise<void> {
@@ -272,6 +339,10 @@ export async function updateNodeWidth(db: SqlDb, id: number, width: number): Pro
 }
 
 export async function deleteNode(db: SqlDb, id: number): Promise<void> {
+  // Older databases may not have the FK constraint on parent_id, and SQLite's
+  // foreign_keys pragma is per-connection, so clean both explicitly.
+  await db.execute('DELETE FROM node_notes WHERE node_id = $1', [id]);
+  await db.execute('UPDATE nodes SET parent_id = NULL WHERE parent_id = $1', [id]);
   await db.execute(
     'DELETE FROM edges WHERE source_node_id = $1 OR target_node_id = $2',
     [id, id],
@@ -347,4 +418,83 @@ export async function updateEdgeLabel(db: SqlDb, id: number, label: string): Pro
 
 export async function deleteEdge(db: SqlDb, id: number): Promise<void> {
   await db.execute('DELETE FROM edges WHERE id = $1', [id]);
+}
+
+// ---------------------------------------------------------------- node notes
+
+export interface NewNoteInput {
+  nodeId: number;
+  title: string;
+  content: NoteContent;
+  sortOrder?: number;
+  now: number;
+}
+
+export async function getNodeNote(db: SqlDb, id: number): Promise<NoteRecord | null> {
+  const rows = await db.select<NoteRow[]>(
+    `SELECT id, node_id AS nodeId, title, content_json AS contentJson,
+            sort_order AS sortOrder, created_at AS createdAt, updated_at AS updatedAt
+     FROM node_notes WHERE id = $1`,
+    [id],
+  );
+  return rows[0] ? mapNote(rows[0]) : null;
+}
+
+export async function listNotes(db: SqlDb, projectId: number): Promise<NoteRecord[]> {
+  const rows = await db.select<NoteRow[]>(
+    `SELECT n.id, n.node_id AS nodeId, n.title, n.content_json AS contentJson,
+            n.sort_order AS sortOrder, n.created_at AS createdAt, n.updated_at AS updatedAt
+     FROM node_notes n
+     JOIN nodes node ON node.id = n.node_id
+     WHERE node.project_id = $1
+     ORDER BY n.node_id, n.sort_order, n.id`,
+    [projectId],
+  );
+  return rows.map(mapNote);
+}
+
+export async function insertNodeNote(db: SqlDb, input: NewNoteInput): Promise<NoteRecord> {
+  let sortOrder = input.sortOrder;
+  if (sortOrder === undefined) {
+    const rows = await db.select<Array<{ nextOrder: number | null }>>(
+      'SELECT MAX(sort_order) AS nextOrder FROM node_notes WHERE node_id = $1',
+      [input.nodeId],
+    );
+    sortOrder = Number(rows[0]?.nextOrder ?? -1) + 1;
+  }
+  const result = await db.execute(
+    `INSERT INTO node_notes (node_id, title, content_json, sort_order, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6)`,
+    [
+      input.nodeId,
+      input.title,
+      JSON.stringify(input.content),
+      sortOrder,
+      input.now,
+      input.now,
+    ],
+  );
+  const note = await getNodeNote(db, Number(result.lastInsertId));
+  if (!note) throw new Error('创建说明失败');
+  return note;
+}
+
+export async function updateNodeNote(
+  db: SqlDb,
+  id: number,
+  title: string,
+  content: NoteContent,
+  now: number,
+): Promise<NoteRecord> {
+  await db.execute(
+    'UPDATE node_notes SET title = $1, content_json = $2, updated_at = $3 WHERE id = $4',
+    [title, JSON.stringify(content), now, id],
+  );
+  const note = await getNodeNote(db, id);
+  if (!note) throw new Error('保存说明失败');
+  return note;
+}
+
+export async function deleteNodeNote(db: SqlDb, id: number): Promise<void> {
+  await db.execute('DELETE FROM node_notes WHERE id = $1', [id]);
 }

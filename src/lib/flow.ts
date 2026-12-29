@@ -9,6 +9,7 @@ export type FileFlowNode = Node<FileNodeData, 'file' | 'parent'>;
 
 export type LinkEdgeData = {
   label: string;
+  kind: 'relation' | 'hierarchy';
 };
 
 export type LinkFlowEdge = Edge<LinkEdgeData, 'link'>;
@@ -19,6 +20,7 @@ export function toFlowNode(record: NodeRecord): FileFlowNode {
       id: String(record.id),
       type: 'parent',
       position: { x: record.x, y: record.y },
+      zIndex: 2,
       data: { record },
     };
   }
@@ -26,6 +28,7 @@ export function toFlowNode(record: NodeRecord): FileFlowNode {
     id: String(record.id),
     type: 'file',
     position: { x: record.x, y: record.y },
+    zIndex: 2,
     data: { record },
   };
 }
@@ -38,6 +41,24 @@ export function toFlowEdge(record: EdgeRecord): LinkFlowEdge {
     sourceHandle: record.sourceHandle ?? undefined,
     targetHandle: record.targetHandle ?? undefined,
     type: 'link',
-    data: { label: record.label },
+    data: { label: record.label, kind: 'relation' },
+  };
+}
+
+/** A generated solid connector for a single-parent ownership relation. */
+export function toHierarchyEdge(parent: FileFlowNode, child: FileFlowNode): LinkFlowEdge {
+  const childToRight = child.position.x >= parent.position.x;
+  return {
+    id: `hierarchy:${parent.id}->${child.id}`,
+    source: parent.id,
+    target: child.id,
+    sourceHandle: childToRight ? 'right' : 'left',
+    targetHandle: childToRight ? 'left' : 'right',
+    type: 'link',
+    className: 'hierarchy-edge',
+    data: { label: '', kind: 'hierarchy' },
+    selectable: false,
+    deletable: false,
+    focusable: false,
   };
 }

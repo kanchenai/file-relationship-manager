@@ -1,5 +1,6 @@
 import Database from '@tauri-apps/plugin-sql';
 import { SCHEMA_STATEMENTS, nodeColumnMigrationStatements } from './schema';
+import { migrateLegacyContainers } from './legacyContainerMigration';
 import type { SqlDb } from './types';
 
 let databasePromise: Promise<SqlDb> | null = null;
@@ -19,6 +20,20 @@ export function openDatabase(): Promise<SqlDb> {
       const columns = await db.select<Array<{ name: string }>>('PRAGMA table_info(nodes)');
       for (const statement of nodeColumnMigrationStatements(columns.map((column) => column.name))) {
         await db.execute(statement);
+      }
+      // One-time upgrade of the old "container by parent_id" model. The marker
+      // guarantees that new ownership parent_ids are never treated as legacy
+      // containers.
+      const marker = await db.select<Array<{ key: string }>>(
+        'SELECT key FROM schema_meta WHERE key = $1',
+        ['legacy_containers_migrated'],
+      );
+      if (marker.length === 0) {
+        await migrateLegacyContainers(db);
+        await db.execute(
+          'INSERT OR IGNORE INTO schema_meta (key, value) VALUES ($1, $2)',
+          ['legacy_containers_migrated', '1'],
+        );
       }
       return db;
     })().catch((error: unknown) => {

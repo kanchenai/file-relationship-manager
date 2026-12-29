@@ -2,7 +2,7 @@
 
 状态：已接受
 
-> 术语后由 [0009](./0009-nodes-are-equal-and-snapping-guides.md) / [0011](./0011-nodes-without-files.md) 调整：父节点改称自由节点，节点不一定关联文件；连线模型本身不变。
+> 术语后由 [0009](./0009-nodes-are-equal-and-snapping-guides.md) / [0011](./0011-nodes-without-files.md) 调整：父节点改称自由节点，节点不一定关联文件。后来用户重新引入单父归属层级，见 [0012](./0012-single-parent-hierarchy-and-collapse.md)；本记录中的平级节点模型被部分取代。
 
 ## 背景
 

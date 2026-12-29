@@ -108,6 +108,30 @@ textarea {
   cursor: not-allowed;
 }
 
+.danger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 8px;
+  padding: 7px 12px;
+  border: 1px solid #7f1d1d;
+  background: #7f1d1d;
+  color: #fecaca;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.danger-btn:hover:not(:disabled) {
+  background: #991b1b;
+  border-color: #b91c1c;
+}
+
+.danger-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .icon-btn {
   display: inline-flex;
   align-items: center;
@@ -123,6 +147,11 @@ textarea {
 .icon-btn:hover {
   background: rgba(148, 163, 184, 0.12);
   color: var(--text);
+}
+
+.icon-btn.danger:hover {
+  color: #fca5a5;
+  background: rgba(248, 113, 113, 0.14);
 }
 
 .icon-btn.tiny {
@@ -542,6 +571,14 @@ body.is-dragging-file * {
   background: #081020;
 }
 
+.canvas-board .react-flow .react-flow__edges {
+  z-index: 0;
+}
+
+.canvas-board .react-flow__viewport-portal {
+  pointer-events: none;
+}
+
 .node-shell {
   width: 220px;
 }
@@ -573,11 +610,6 @@ body.is-dragging-file * {
   box-shadow:
     0 0 0 1px #facc15,
     0 0 22px rgba(250, 204, 21, 0.35);
-}
-
-.file-node.is-missing {
-  filter: grayscale(1);
-  opacity: 0.65;
 }
 
 .file-node-image {
@@ -643,12 +675,6 @@ body.is-dragging-file * {
   padding: 1px 5px;
   border-radius: 999px;
   border: 1px solid transparent;
-}
-
-.file-node-badge.missing {
-  background: rgba(248, 113, 113, 0.2);
-  color: #fca5a5;
-  border: 1px solid rgba(248, 113, 113, 0.4);
 }
 
 .file-node-badge.external {
@@ -719,12 +745,103 @@ body.is-dragging-file * {
   display: block;
 }
 
+/* ------------------------------------------------------------ note layer */
+
+.note-stack {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 220px;
+  pointer-events: none;
+}
+
+.note-card {
+  position: relative;
+  z-index: 1;
+  pointer-events: auto;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 8px 10px 9px;
+  border: 1px solid #2c4a70;
+  border-radius: 10px;
+  background: linear-gradient(165deg, rgba(18, 32, 55, 0.96), rgba(10, 20, 37, 0.97));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+  color: var(--text);
+}
+
+.note-card.is-raised {
+  z-index: 2000;
+}
+
+.note-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 18px;
+}
+
+.note-card-label {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(125, 211, 252, 0.12);
+  color: #8fb8d8;
+  font-size: 9px;
+  font-weight: 500;
+}
+
+.note-card-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.note-card-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  opacity: 0;
+  transition: opacity 0.15s;
+  flex-shrink: 0;
+}
+
+.note-card:hover .note-card-actions,
+.note-card:focus-within .note-card-actions {
+  opacity: 1;
+}
+
+.note-card-text {
+  margin-top: 6px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 11px;
+  line-height: 1.45;
+  color: #b9cbe0;
+}
+
+.note-card-steps {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: #b9cbe0;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.note-card-steps li {
+  margin: 2px 0;
+}
+
 .description-placeholder {
   color: #5f7594;
   font-style: italic;
 }
 
-.parent-name-input {
+.node-name-input {
   flex: 1;
   min-width: 0;
   height: 22px;
@@ -735,6 +852,28 @@ body.is-dragging-file * {
   padding: 1px 6px;
   font-size: 13px;
   font-weight: 600;
+}
+
+.collapse-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 18px;
+  padding: 0 3px;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: #8aa4c4;
+  font-size: 10px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.collapse-toggle:hover {
+  color: #d6ecff;
+  background: rgba(56, 189, 248, 0.12);
+  border-color: rgba(56, 189, 248, 0.28);
 }
 
 .node-handle {
@@ -774,6 +913,10 @@ body.is-dragging-file * {
   padding: 2px 6px;
   width: 160px;
   color: var(--text);
+}
+
+.react-flow__edge.hierarchy-edge {
+  pointer-events: none;
 }
 
 .react-flow__controls-button {
@@ -1060,6 +1203,121 @@ body.is-dragging-file * {
   flex-shrink: 0;
   color: var(--muted);
   font-size: 11px;
+}
+
+.note-editor-modal {
+  width: 560px;
+}
+
+.note-editor-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  overflow: auto;
+}
+
+.note-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.note-field input,
+.note-field textarea,
+.note-step-row input {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.note-field textarea {
+  resize: vertical;
+  min-height: 140px;
+}
+
+.note-kind-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  align-self: flex-start;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+.note-kind-tab {
+  border: none;
+  border-radius: 6px;
+  padding: 5px 12px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.note-kind-tab.is-active {
+  background: rgba(56, 189, 248, 0.16);
+  color: #bae6fd;
+}
+
+.note-steps-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.note-step-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.note-step-index {
+  width: 18px;
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+}
+
+.note-add-step {
+  align-self: flex-start;
+}
+
+.remove-nodes-modal {
+  width: 520px;
+}
+
+.remove-nodes-body {
+  padding: 16px;
+  line-height: 1.6;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.remove-nodes-body p {
+  margin: 0 0 8px;
+}
+
+.remove-nodes-body p:last-child {
+  margin-bottom: 0;
+}
+
+.remove-nodes-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.remove-no-btn:focus-visible {
+  outline: 2px solid #7dd3fc;
+  outline-offset: 2px;
 }
 
 /* ---------------------------------------------------------------- lightbox */

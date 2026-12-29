@@ -22,7 +22,10 @@ export function FileNode({ id, data, selected }: NodeProps<FileFlowNode>) {
     isImage && !record.missing && visible,
   );
   const editing = board.editingNodeId === id;
+  const editingName = board.renamingNodeId === id;
   const [draft, setDraft] = useState(record.description);
+  const [nameDraft, setNameDraft] = useState(record.name);
+  const nameInputRef = useRef<HTMLInputElement>(null);
   const [width, setWidth] = useState(record.width ?? FILE_NODE_WIDTH);
   const matched = nodeMatchesQuery(record, board.query);
 
@@ -33,6 +36,19 @@ export function FileNode({ id, data, selected }: NodeProps<FileFlowNode>) {
   useEffect(() => {
     setWidth(record.width ?? FILE_NODE_WIDTH);
   }, [record.width]);
+
+  useEffect(() => {
+    if (editingName) setNameDraft(record.name);
+  }, [editingName, record.name]);
+
+  useEffect(() => {
+    if (!editingName) return;
+    const frame = window.requestAnimationFrame(() => {
+      nameInputRef.current?.focus();
+      nameInputRef.current?.select();
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [editingName]);
 
   // Thumbnails are only decoded once the node nears the viewport.
   useEffect(() => {
@@ -63,6 +79,16 @@ export function FileNode({ id, data, selected }: NodeProps<FileFlowNode>) {
   const cancel = () => {
     setDraft(record.description);
     board.stopEditingDescription();
+  };
+
+  const commitName = () => {
+    const name = nameDraft.trim() || record.name;
+    board.updateNodeName(id, name);
+    board.stopRenamingNode();
+  };
+  const cancelName = () => {
+    setNameDraft(record.name);
+    board.stopRenamingNode();
   };
 
   const onResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -97,13 +123,11 @@ export function FileNode({ id, data, selected }: NodeProps<FileFlowNode>) {
   return (
     <div
       ref={containerRef}
-      style={isImage ? { width } : undefined}
+      style={isImage && !record.missing ? { width } : undefined}
       className="node-shell"
     >
       <div
-        className={`file-node ${selected ? 'is-selected' : ''} ${
-          record.missing ? 'is-missing' : ''
-        } ${matched ? 'is-match' : ''}`}
+        className={`file-node ${selected ? 'is-selected' : ''} ${matched ? 'is-match' : ''}`}
         title={record.path}
         onDoubleClick={(event) => {
           if (editing) return;
@@ -114,13 +138,9 @@ export function FileNode({ id, data, selected }: NodeProps<FileFlowNode>) {
         <Handle id="left" type="source" position={Position.Left} className="node-handle" />
         <Handle id="right" type="source" position={Position.Right} className="node-handle" />
 
-        {isImage && (
+        {isImage && !record.missing && (
           <div className="file-node-image">
-            {record.missing ? (
-              <div className="image-placeholder">
-                <ImageIcon size={28} />
-              </div>
-            ) : src ? (
+            {src ? (
               <img src={src} alt={record.name} draggable={false} />
             ) : (
               <div className="image-placeholder">
@@ -145,8 +165,38 @@ export function FileNode({ id, data, selected }: NodeProps<FileFlowNode>) {
             <span className="file-node-kind">
               <FileKindIcon extension={record.extension} size={14} />
             </span>
-            <span className="file-node-name">{record.name}</span>
-            {record.missing && <span className="file-node-badge missing">文件缺失</span>}
+            {editingName ? (
+              <input
+                ref={nameInputRef}
+                className="node-name-input nodrag nokey"
+                value={nameDraft}
+                onChange={(event) => setNameDraft(event.target.value)}
+                onBlur={commitName}
+                onClick={(event) => event.stopPropagation()}
+                onDoubleClick={(event) => event.stopPropagation()}
+                onKeyDown={(event) => {
+                  event.stopPropagation();
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    commitName();
+                  } else if (event.key === 'Escape') {
+                    event.preventDefault();
+                    cancelName();
+                  }
+                }}
+              />
+            ) : (
+              <span
+                className="file-node-name"
+                title="双击重命名"
+                onDoubleClick={(event) => {
+                  event.stopPropagation();
+                  board.startRenamingNode(id);
+                }}
+              >
+                {record.name}
+              </span>
+            )}
             {record.origin === 'external' && (
               <span className="file-node-badge external">外部</span>
             )}
