@@ -65,7 +65,7 @@ import {
   type FileFlowNode,
   type LinkFlowEdge,
 } from '../lib/flow';
-import { buildFolderTree, countFolderNodes, layoutFolderTree } from '../lib/folderLayout';
+import { buildFolderTree, layoutFolderTree } from '../lib/folderLayout';
 import {
   canNodeBeParent,
   getAncestorIds,
@@ -915,12 +915,6 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     const currentProject = projectRef.current;
     if (!db || !currentProject) return;
 
-    const existingPaths = new Set(nodesRef.current.map((node) => node.data.record.path));
-    if (existingPaths.has(folderPath)) {
-      toast.push('这个文件夹已经在画布上了');
-      return;
-    }
-
     let entries: ScanEntry[];
     try {
       entries = await invoke<ScanEntry[]>('scan_folder', { root: folderPath });
@@ -930,43 +924,94 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     }
 
     const tree = buildFolderTree(entries, folderPath, folderName);
-    const total = countFolderNodes(tree);
-    if (total > LARGE_EXPANSION_THRESHOLD) {
+    const layout = layoutFolderTree(tree);
+    const existingByPath = new Map<string, NodeRecord>();
+    for (const node of nodesRef.current) existingByPath.set(node.data.record.path, node.data.record);
+
+    const missingCount = layout.nodes.filter(
+      (placed) => !existingByPath.has(placed.path),
+    ).length;
+    if (missingCount > LARGE_EXPANSION_THRESHOLD) {
       const proceed = await confirm(
-        `这个文件夹会创建约 ${total} 个节点，确定继续展开吗？`,
+        `这个文件夹会新建约 ${missingCount} 个节点，并复用画布上已有的节点。确定继续展开吗？`,
         { title: '展开文件夹', kind: 'warning', okLabel: '继续', cancelLabel: '取消' },
       );
       if (!proceed) return;
     }
 
-    const layout = layoutFolderTree(tree);
     const rootNode = layout.nodes[0];
-    const shiftX = dropPoint.x - (rootNode.x + FILE_NODE_WIDTH / 2);
-    const shiftY = dropPoint.y - (rootNode.y + PARENT_NODE_HEIGHT_ESTIMATE / 2);
+    const existingRoot = existingByPath.get(folderPath);
+    const anchorX = existingRoot ? existingRoot.x + FILE_NODE_WIDTH / 2 : dropPoint.x;
+    const anchorY = existingRoot
+      ? existingRoot.y + PARENT_NODE_HEIGHT_ESTIMATE / 2
+      : dropPoint.y;
+    const shiftX = anchorX - (rootNode.x + FILE_NODE_WIDTH / 2);
+    const shiftY = anchorY - (rootNode.y + PARENT_NODE_HEIGHT_ESTIMATE / 2);
 
-    const knownPaths = new Set(existingPaths);
     const blockedPaths = new Set<string>();
-    const createdByPath = new Map<string, number>();
+    const nodeIdByPath = new Map<string, number>();
+    const recordsById = new Map<number, NodeRecord>(
+      nodesRef.current.map((node) => [node.data.record.id, node.data.record]),
+    );
     const createdNodes: NodeRecord[] = [];
+    const parentChanges = new Map<number, number>();
+    const relationIdsToRemove = new Set<string>();
+    let blockedCount = 0;
 
     for (const placed of layout.nodes) {
+      const isRoot = placed.parentPath === null;
+      let parentId: number | null = null;
       if (placed.parentPath !== null) {
-        if (blockedPaths.has(placed.parentPath) || !createdByPath.has(placed.parentPath)) {
+        const candidateParentId = nodeIdByPath.get(placed.parentPath);
+        if (
+          blockedPaths.has(placed.parentPath) ||
+          candidateParentId === undefined
+        ) {
           blockedPaths.add(placed.path);
+          blockedCount++;
           continue;
         }
+        const candidateParent = recordsById.get(candidateParentId);
+        if (!candidateParent || !canNodeBeParent(candidateParent)) {
+          blockedPaths.add(placed.path);
+          blockedCount++;
+          continue;
+        }
+        parentId = candidateParentId;
       }
-      if (knownPaths.has(placed.path)) {
-        blockedPaths.add(placed.path);
+
+      const existing = existingByPath.get(placed.path);
+      if (existing) {
+        nodeIdByPath.set(placed.path, existing.id);
+        recordsById.set(existing.id, existing);
+        if (placed.kind === 'parent' && existing.nodeType !== 'parent') {
+          // An existing file node cannot become a parent. Keep it visible,
+          // but do not attach children to it.
+          blockedPaths.add(placed.path);
+        }
+        if (!isRoot && parentId !== null) {
+          if (existing.parentId !== parentId) {
+            if (wouldCreateCycle([...recordsById.values()], existing.id, parentId)) {
+              blockedPaths.add(placed.path);
+              blockedCount++;
+              continue;
+            }
+            recordsById.set(existing.id, { ...existing, parentId });
+            parentChanges.set(existing.id, parentId);
+          }
+          const pairKey = edgePairKey(existing.id, parentId);
+          for (const edge of edgesRef.current) {
+            if (
+              edgePairKey(Number(edge.source), Number(edge.target)) === pairKey
+            ) {
+              relationIdsToRemove.add(edge.id);
+            }
+          }
+        }
         continue;
       }
+
       const origin = isPathInside(currentProject.rootPath, placed.path) ? 'project' : 'external';
-      const parentId =
-        placed.parentPath === null ? null : (createdByPath.get(placed.parentPath) ?? null);
-      if (placed.parentPath !== null && parentId === null) {
-        blockedPaths.add(placed.path);
-        continue;
-      }
       try {
         const record = await insertNode(db, {
           projectId: currentProject.id,
@@ -982,23 +1027,63 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           y: placed.y + shiftY,
           missing: false,
         });
-        knownPaths.add(placed.path);
-        createdByPath.set(placed.path, record.id);
+        nodeIdByPath.set(placed.path, record.id);
+        recordsById.set(record.id, record);
         createdNodes.push(record);
       } catch (error) {
         blockedPaths.add(placed.path);
+        blockedCount++;
         toast.push(`展开 ${placed.name} 失败：${String(error)}`, 'error');
       }
     }
 
-    if (createdNodes.length > 0) {
-      commitNodes([...nodesRef.current, ...createdNodes.map(toFlowNode)]);
+    if (relationIdsToRemove.size > 0) {
+      const nextEdges = edgesRef.current.filter(
+        (edge) => !relationIdsToRemove.has(edge.id),
+      );
+      edgesRef.current = nextEdges;
+      setEdges(nextEdges);
+      setEditingEdgeId((currentId) =>
+        currentId && relationIdsToRemove.has(currentId) ? null : currentId,
+      );
+      for (const edgeId of relationIdsToRemove) {
+        try {
+          await deleteEdge(db, Number(edgeId));
+        } catch (error) {
+          toast.push(`移除父子普通连线失败：${String(error)}`, 'error');
+        }
+      }
     }
-    if (createdNodes.length > 0) {
+
+    if (createdNodes.length > 0 || parentChanges.size > 0) {
+      const next = nodesRef.current.map((node) => {
+        const nextParentId = parentChanges.get(node.data.record.id);
+        if (nextParentId === undefined) return node;
+        return {
+          ...node,
+          data: { record: { ...node.data.record, parentId: nextParentId } },
+        };
+      });
+      commitNodes([...next, ...createdNodes.map(toFlowNode)]);
+    }
+    for (const [nodeId, parentId] of parentChanges) {
+      try {
+        await updateNodeParentId(db, nodeId, parentId);
+      } catch (error) {
+        toast.push(`更新文件夹归属失败：${String(error)}`, 'error');
+      }
+    }
+    if (createdNodes.length > 0 || parentChanges.size > 0 || relationIdsToRemove.size > 0) {
       void touchProject(db, currentProject.id, Date.now());
     }
-    const skipped = total - createdNodes.length;
-    if (skipped > 0) toast.push(`已跳过 ${skipped} 个已在画布上的节点`);
+    if (createdNodes.length > 0) toast.push(`已导入 ${createdNodes.length} 个节点`);
+    if (parentChanges.size > 0) {
+      toast.push(`已将 ${parentChanges.size} 个已有节点归入文件夹`);
+    }
+    if (blockedCount > 0) toast.push(`已跳过 ${blockedCount} 个节点`);
+    if (createdNodes.length === 0 && parentChanges.size === 0 && blockedCount === 0) {
+      toast.push('文件夹内容已经全部在画布上了');
+    }
   }
 
   async function addPaths(paths: string[], dropPoint: XYPosition) {
