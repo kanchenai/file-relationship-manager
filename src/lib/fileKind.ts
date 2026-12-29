@@ -104,3 +104,10 @@ export function fileKindFromExtension(extension: string): FileKind {
 export function isImageExtension(extension: string): boolean {
   return IMAGE_EXTENSIONS.has(extension.toLowerCase());
 }
+
+/** Extensions the right-side preview can render as UTF-8 text. */
+export function isTextPreviewExtension(extension: string): boolean {
+  const normalized = extension.toLowerCase();
+  const kind = fileKindFromExtension(normalized);
+  return kind === 'text' || kind === 'code' || normalized === 'csv';
+}

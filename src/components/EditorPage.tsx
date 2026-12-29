@@ -109,6 +109,7 @@ import { FileTreePanel } from './FileTreePanel';
 import { Lightbox } from './Lightbox';
 import { NoteEditorDialog } from './NoteEditorDialog';
 import { NodePickerDialog } from './NodePickerDialog';
+import { NodePreviewPanel } from './NodePreviewPanel';
 import { RemoveNodesDialog, type RemoveNodesChoice } from './RemoveNodesDialog';
 import { useToast } from './Toast';
 
@@ -321,6 +322,19 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     });
     return [...hierarchyEdges, ...ordinary];
   }, [edges, hierarchyEdges, hiddenNodeIds, nodeRecords]);
+
+  const selectedPreviewNode = useMemo(() => {
+    const selected = displayNodes.filter((node) => node.selected);
+    return selected.length === 1 ? selected[0] : null;
+  }, [displayNodes]);
+
+  const selectedPreviewNotes = useMemo(
+    () =>
+      selectedPreviewNode
+        ? notes.filter((note) => note.nodeId === Number(selectedPreviewNode.id))
+        : [],
+    [notes, selectedPreviewNode],
+  );
 
   const parentPickerCandidates = useMemo(() => {
     if (!parentPickerNodeId) return [];
@@ -895,7 +909,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
 
   function openNoteEditor(nodeId: string, noteId?: number) {
     const node = nodesRef.current.find((item) => item.id === nodeId);
-    if (!node || node.data.record.nodeType !== 'file') return;
+    if (!node) return;
     const note = noteId === undefined ? null : notesRef.current.find((item) => item.id === noteId);
     if (noteId !== undefined && !note) return;
     setMenu(null);
@@ -1978,6 +1992,13 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     setEditingEdgeId(edgeId);
   }
 
+  function clearSelection() {
+    const next = nodesRef.current.map((node) =>
+      node.selected ? { ...node, selected: false } : node,
+    );
+    commitNodes(next);
+  }
+
   function openAddDialog(tab: AddFilesTab, dropPoint?: XYPosition) {
     setMenu(null);
     setConnectionMenu(null);
@@ -2097,14 +2118,13 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           icon: <Pencil size={15} />,
           onSelect: () => startEditingDescription(current.nodeId),
         },
-      );
-      if (isFile) {
-        items.push({
+        {
           label: '添加说明卡片',
           icon: <StickyNote size={15} />,
           onSelect: () => openNoteEditor(current.nodeId),
-        });
-      } else {
+        },
+      );
+      if (!isFile) {
         items.push({
           label: '添加子节点…',
           icon: <Plus size={15} />,
@@ -2302,6 +2322,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     startEditingEdgeLabel,
     stopEditingEdgeLabel: () => setEditingEdgeId(null),
     updateEdgeLabel: updateLabel,
+    clearSelection,
     previewNode: (nodeId) => void previewNode(nodeId),
     openNodeMenu: (nodeId, clientX, clientY) => {
       setConnectionMenu(null);
@@ -2490,6 +2511,15 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
               onAddPaths={(paths, position) => void addPaths(paths, position)}
             />
           </div>
+          {selectedPreviewNode && (
+            <NodePreviewPanel
+              key={selectedPreviewNode.id}
+              node={selectedPreviewNode}
+              nodes={nodes}
+              edges={edges}
+              notes={selectedPreviewNotes}
+            />
+          )}
         </div>
 
         {menu && (

@@ -5,7 +5,7 @@ mod ai;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
 use std::fs;
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
@@ -163,6 +163,68 @@ async fn image_data_url(path: String, size: u32) -> Result<String, String> {
         .map_err(|e| e.to_string())?
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TextFilePreview {
+    content: String,
+    truncated: bool,
+}
+
+const DEFAULT_TEXT_PREVIEW_BYTES: usize = 200_000;
+
+fn read_text_file_sync(path: &str, limit: usize) -> Result<TextFilePreview, String> {
+    let limit = limit.clamp(1024, 2_000_000);
+    let mut file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("只能预览文件".to_string());
+    }
+
+    let mut truncated = meta.len() > limit as u64;
+    let mut buf = Vec::with_capacity(limit.min(meta.len() as usize) + 1);
+    file.take((limit + 1) as u64)
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
+    if buf.len() > limit {
+        buf.truncate(limit);
+        truncated = true;
+    }
+    if buf.contains(&0) {
+        return Err("这个文件不是可直接预览的文本文件".to_string());
+    }
+
+    let content = match String::from_utf8(buf) {
+        Ok(text) => text,
+        Err(error) => {
+            // A cut-off multi-byte character is expected when a file is
+            // truncated, but invalid bytes in the middle mean it is binary.
+            let valid_len = error.utf8_error().valid_up_to();
+            let bytes = error.into_bytes();
+            if truncated && valid_len > 0 && bytes.len() - valid_len <= 3 {
+                String::from_utf8(bytes[..valid_len].to_vec())
+                    .map_err(|_| "这个文件不是可直接预览的文本文件".to_string())?
+            } else {
+                return Err("这个文件不是可直接预览的文本文件".to_string());
+            }
+        }
+    };
+
+    Ok(TextFilePreview {
+        content: content.strip_prefix('\u{feff}').unwrap_or(&content).to_string(),
+        truncated,
+    })
+}
+
+/// Read the beginning of a UTF-8 text file for the node preview panel.
+#[tauri::command]
+async fn read_text_file(path: String) -> Result<TextFilePreview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        read_text_file_sync(&path, DEFAULT_TEXT_PREVIEW_BYTES)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Open the platform's native preview for a non-image file.
 /// Returns true when a native preview was opened (macOS Quick Look); the
 /// frontend falls back to the default app when it returns false (Windows).
@@ -209,6 +271,7 @@ pub fn run() {
             scan_folder,
             stat_paths,
             image_data_url,
+            read_text_file,
             preview_file,
             open_path,
             reveal_path
@@ -292,6 +355,31 @@ mod tests {
         fs::write(&svg_path, "<svg xmlns=\"http://www.w3.org/2000/svg\"/>").unwrap();
         let svg_url = image_data_url_sync(&svg_path.to_string_lossy(), 320).unwrap();
         assert!(svg_url.starts_with("data:image/svg+xml;base64,"));
+    }
+
+    #[test]
+    fn read_text_file_returns_text_and_limit_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("note.txt");
+        fs::write(&file, "\u{feff}hello").unwrap();
+
+        let preview = read_text_file_sync(&file.to_string_lossy(), 1024).unwrap();
+        assert_eq!(preview.content, "hello");
+        assert!(!preview.truncated);
+
+        let large = dir.path().join("large.txt");
+        fs::write(&large, "a".repeat(1100)).unwrap();
+        let preview = read_text_file_sync(&large.to_string_lossy(), 1024).unwrap();
+        assert!(preview.truncated);
+        assert_eq!(preview.content.len(), 1024);
+    }
+
+    #[test]
+    fn read_text_file_rejects_binary_content() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("binary.txt");
+        fs::write(&file, [0xff, 0xfe, 0x00, 0x01]).unwrap();
+        assert!(read_text_file_sync(&file.to_string_lossy(), 1024).is_err());
     }
 
     #[test]

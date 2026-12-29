@@ -22,6 +22,7 @@ export interface BoardActions {
   startEditingEdgeLabel(edgeId: string): void;
   stopEditingEdgeLabel(): void;
   updateEdgeLabel(edgeId: string, label: string): void;
+  clearSelection(): void;
   previewNode(nodeId: string): void;
   openNodeMenu(nodeId: string, clientX: number, clientY: number): void;
   openEdgeMenu(edgeId: string, clientX: number, clientY: number): void;

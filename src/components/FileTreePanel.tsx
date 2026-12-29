@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Folder, FolderOpen } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Folder, FolderOpen } from 'lucide-react';
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { extensionOf } from '../lib/paths';
 import type { TreeNode } from '../lib/types';
@@ -46,6 +46,7 @@ function TreeItem({
           style={{ paddingLeft: 8 + depth * 14 }}
           role="button"
           tabIndex={0}
+          aria-expanded={open}
           title={node.path}
           onPointerDown={(event) => {
             pointerStartRef.current = { x: event.clientX, y: event.clientY };
@@ -110,6 +111,7 @@ export function FileTreePanel({
   onItemDragStart,
 }: FileTreePanelProps) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [collapsed, setCollapsed] = useState(false);
 
   const toggle = (path: string) => {
     setExpanded((previous) => {
@@ -120,12 +122,39 @@ export function FileTreePanel({
     });
   };
 
+  if (collapsed) {
+    return (
+      <aside className="file-tree-panel is-collapsed">
+        <button
+          type="button"
+          className="tree-panel-expand"
+          onClick={() => setCollapsed(false)}
+          title="展开项目文件"
+          aria-label="展开项目文件"
+          aria-expanded={false}
+        >
+          <ChevronRight size={14} />
+          <span className="tree-panel-vertical-label">项目文件</span>
+        </button>
+      </aside>
+    );
+  }
+
   return (
     <aside className="file-tree-panel">
-      <div className="panel-header">
+      <button
+        type="button"
+        className="panel-header tree-panel-toggle"
+        onClick={() => setCollapsed(true)}
+        title="收起项目文件"
+        aria-expanded
+      >
         <span>项目文件</span>
-        <span className="panel-hint">拖到画布</span>
-      </div>
+        <span className="panel-hint tree-panel-toggle-hint">
+          拖到画布
+          <ChevronLeft size={13} />
+        </span>
+      </button>
       {tree.length === 0 ? (
         <div className="tree-empty">这个文件夹里没有可显示的文件</div>
       ) : (
