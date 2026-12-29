@@ -1,0 +1,294 @@
+#![allow(dead_code)]
+
+mod ai;
+
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use serde::Serialize;
+use std::fs;
+use std::io::Cursor;
+use std::path::Path;
+use std::time::UNIX_EPOCH;
+
+/// Directory names that are never shown in the read-only project file tree.
+const IGNORED_NAMES: [&str; 3] = [".git", "node_modules", ".DS_Store"];
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ScanEntry {
+    path: String,
+    name: String,
+    is_dir: bool,
+    size: Option<u64>,
+    mtime: Option<u64>,
+}
+
+fn mtime_ms(meta: &fs::Metadata) -> Option<u64> {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+}
+
+fn walk(dir: &Path, out: &mut Vec<ScanEntry>) -> std::io::Result<()> {
+    let mut children: Vec<_> = fs::read_dir(dir)?.filter_map(|e| e.ok()).collect();
+    children.sort_by_key(|e| e.file_name());
+
+    for entry in children {
+        let name_os = entry.file_name();
+        let name = name_os.to_string_lossy();
+        if IGNORED_NAMES.contains(&name.as_ref()) {
+            continue;
+        }
+
+        // Never follow or descend into symlinks: project trees can contain
+        // loops or links into unrelated locations.
+        match entry.file_type() {
+            Ok(ft) if ft.is_symlink() => continue,
+            Ok(_) => {}
+            Err(_) => continue,
+        }
+
+        let meta = match entry.metadata() {
+            Ok(m) => m,
+            Err(_) => continue,
+        };
+        let path = entry.path();
+        let is_dir = meta.is_dir();
+        out.push(ScanEntry {
+            path: path.to_string_lossy().to_string(),
+            name: name.to_string(),
+            is_dir,
+            size: if is_dir { None } else { Some(meta.len()) },
+            mtime: mtime_ms(&meta),
+        });
+
+        if is_dir {
+            // A directory that cannot be read simply contributes no children;
+            // keep the rest of the tree rather than failing the whole scan.
+            let _ = walk(&path, out);
+        }
+    }
+
+    Ok(())
+}
+
+/// Recursively scan a project folder for the read-only file tree.
+#[tauri::command]
+fn scan_folder(root: String) -> Result<Vec<ScanEntry>, String> {
+    let root_path = Path::new(&root);
+    if !root_path.is_dir() {
+        return Err(format!("项目文件夹不存在或无法访问：{root}"));
+    }
+    let mut out = Vec::new();
+    walk(root_path, &mut out).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PathStat {
+    path: String,
+    exists: bool,
+    size: Option<u64>,
+    mtime: Option<u64>,
+}
+
+/// Check whether canvas files still exist and return fresh metadata.
+/// Used for external files, which are outside the scanned project tree.
+#[tauri::command]
+fn stat_paths(paths: Vec<String>) -> Vec<PathStat> {
+    paths
+        .into_iter()
+        .map(|path| match fs::metadata(&path) {
+            Ok(meta) => {
+                let is_dir = meta.is_dir();
+                PathStat {
+                    path,
+                    exists: true,
+                    size: if is_dir { None } else { Some(meta.len()) },
+                    mtime: mtime_ms(&meta),
+                }
+            }
+            Err(_) => PathStat {
+                path,
+                exists: false,
+                size: None,
+                mtime: None,
+            },
+        })
+        .collect()
+}
+
+fn image_data_url_sync(path: &str, size: u32) -> Result<String, String> {
+    let file = Path::new(path);
+    let ext = file
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+
+    if ext == "svg" {
+        let bytes = fs::read(file).map_err(|e| e.to_string())?;
+        return Ok(format!(
+            "data:image/svg+xml;base64,{}",
+            STANDARD.encode(bytes)
+        ));
+    }
+
+    let bytes = fs::read(file).map_err(|e| e.to_string())?;
+    let image = image::load_from_memory(&bytes).map_err(|e| e.to_string())?;
+    let max = size.clamp(32, 4096);
+    let image = if image.width() > max || image.height() > max {
+        image.thumbnail(max, max)
+    } else {
+        image
+    };
+
+    let mut buf = Vec::new();
+    image
+        .write_to(&mut Cursor::new(&mut buf), image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    Ok(format!("data:image/png;base64,{}", STANDARD.encode(&buf)))
+}
+
+/// Load an image file as a data URL, downscaled to fit `size` on its longest
+/// side. Thumbnails use a small size; the lightbox preview uses a large one.
+#[tauri::command]
+async fn image_data_url(path: String, size: u32) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || image_data_url_sync(&path, size))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Open the platform's native preview for a non-image file.
+/// Returns true when a native preview was opened (macOS Quick Look); the
+/// frontend falls back to the default app when it returns false (Windows).
+#[tauri::command]
+fn preview_file(path: String) -> Result<bool, String> {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("qlmanage")
+            .arg("-p")
+            .arg(&path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(true);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        Ok(false)
+    }
+}
+
+/// Open a file (or folder) with the platform's default application.
+/// Uses the opener crate's Rust API directly, so no JS-side scope applies.
+#[tauri::command]
+fn open_path(path: String) -> Result<(), String> {
+    tauri_plugin_opener::open_path(&path, None::<&str>).map_err(|e| e.to_string())
+}
+
+/// Reveal a file in Finder (macOS) or Explorer (Windows), handling platform
+/// specifics (e.g. Windows ITEMIDLIST) inside the opener crate.
+#[tauri::command]
+fn reveal_path(path: String) -> Result<(), String> {
+    tauri_plugin_opener::reveal_item_in_dir(&path).map_err(|e| e.to_string())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_sql::Builder::default().build())
+        .invoke_handler(tauri::generate_handler![
+            scan_folder,
+            stat_paths,
+            image_data_url,
+            preview_file,
+            open_path,
+            reveal_path
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn scan_folder_returns_entries_and_skips_ignored_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("src/nested")).unwrap();
+        fs::create_dir_all(root.join(".git")).unwrap();
+        fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
+        fs::write(root.join("src/a.txt"), "a").unwrap();
+        fs::write(root.join("src/nested/b.txt"), "b").unwrap();
+        fs::write(root.join(".git/config"), "x").unwrap();
+        fs::write(root.join("node_modules/pkg/index.js"), "x").unwrap();
+        fs::write(root.join(".DS_Store"), "x").unwrap();
+
+        let entries = scan_folder(root.to_string_lossy().to_string()).unwrap();
+        let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert!(names.contains(&"src"));
+        assert!(names.contains(&"nested"));
+        assert!(names.contains(&"a.txt"));
+        assert!(names.contains(&"b.txt"));
+        assert!(!names.contains(&".git"));
+        assert!(!names.contains(&"node_modules"));
+        assert!(!names.contains(&".DS_Store"));
+
+        let file = entries.iter().find(|entry| entry.name == "a.txt").unwrap();
+        assert!(!file.is_dir);
+        assert_eq!(file.size, Some(1));
+        let folder = entries.iter().find(|entry| entry.name == "src").unwrap();
+        assert!(folder.is_dir);
+    }
+
+    #[test]
+    fn scan_folder_errors_for_a_missing_root() {
+        let missing = std::env::temp_dir().join("frm-definitely-missing-root-9f3a2c");
+        assert!(scan_folder(missing.to_string_lossy().to_string()).is_err());
+    }
+
+    #[test]
+    fn stat_paths_reports_existence_and_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.txt");
+        fs::write(&file, "abc").unwrap();
+        let stats = stat_paths(vec![
+            file.to_string_lossy().to_string(),
+            dir.path().join("nope.txt").to_string_lossy().to_string(),
+        ]);
+        assert!(stats[0].exists);
+        assert_eq!(stats[0].size, Some(3));
+        assert!(!stats[1].exists);
+    }
+
+    #[test]
+    fn image_data_url_encodes_png_and_svg() {
+        let dir = tempfile::tempdir().unwrap();
+        let png_path = dir.path().join("a.png");
+        let pixel = image::RgbaImage::from_pixel(4, 4, image::Rgba([10, 20, 30, 255]));
+        pixel.save(&png_path).unwrap();
+        let png_url = image_data_url_sync(&png_path.to_string_lossy(), 2).unwrap();
+        assert!(png_url.starts_with("data:image/png;base64,"));
+
+        let svg_path = dir.path().join("b.svg");
+        fs::write(&svg_path, "<svg xmlns=\"http://www.w3.org/2000/svg\"/>").unwrap();
+        let svg_url = image_data_url_sync(&svg_path.to_string_lossy(), 320).unwrap();
+        assert!(svg_url.starts_with("data:image/svg+xml;base64,"));
+    }
+
+    #[test]
+    fn ai_provider_is_a_noop() {
+        let provider = ai::default_provider();
+        assert_eq!(provider.name(), "noop");
+        assert!(provider.suggest_description("/tmp/a.png").is_err());
+        assert!(provider.suggest_links(&["/tmp/a.png".to_string()]).is_err());
+    }
+}

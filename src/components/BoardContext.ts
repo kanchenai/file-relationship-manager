@@ -1,0 +1,26 @@
+import { createContext, useContext } from 'react';
+
+export interface BoardActions {
+  /** Current search query, used to highlight matching nodes. */
+  query: string;
+  editingNodeId: string | null;
+  editingEdgeId: string | null;
+  startEditingDescription(nodeId: string): void;
+  stopEditingDescription(): void;
+  updateDescription(nodeId: string, description: string): void;
+  startEditingEdgeLabel(edgeId: string): void;
+  stopEditingEdgeLabel(): void;
+  updateEdgeLabel(edgeId: string, label: string): void;
+  previewNode(nodeId: string): void;
+  openNodeMenu(nodeId: string, clientX: number, clientY: number): void;
+  openEdgeMenu(edgeId: string, clientX: number, clientY: number): void;
+  openPaneMenu(clientX: number, clientY: number): void;
+}
+
+export const BoardContext = createContext<BoardActions | null>(null);
+
+export function useBoard(): BoardActions {
+  const context = useContext(BoardContext);
+  if (!context) throw new Error('useBoard 必须在 BoardContext.Provider 内使用');
+  return context;
+}

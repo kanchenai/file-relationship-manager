@@ -1,0 +1,199 @@
+import { DatabaseSync } from 'node:sqlite';
+import { describe, expect, it } from 'vitest';
+import { SCHEMA_STATEMENTS } from './schema';
+import {
+  createProject,
+  deleteNode,
+  deleteProject,
+  insertEdge,
+  insertNode,
+  listEdges,
+  listNodes,
+  listProjects,
+  updateEdgeLabel,
+  updateNodeDescription,
+  updateNodeMetrics,
+  updateNodePosition,
+} from './repositories';
+import type { SqlDb } from './types';
+
+/** Run the repositories against an in-memory SQLite via node:sqlite. */
+class TestDb implements SqlDb {
+  private readonly db = new DatabaseSync(':memory:');
+
+  constructor() {
+    this.db.exec('PRAGMA foreign_keys = ON');
+    for (const statement of SCHEMA_STATEMENTS) this.db.exec(statement);
+  }
+
+  async execute(query: string, values: unknown[] = []) {
+    const statement = this.db.prepare(toQmark(query));
+    const result = statement.run(...(values as never[]));
+    return {
+      rowsAffected: Number(result.changes),
+      lastInsertId:
+        result.lastInsertRowid === undefined ? undefined : Number(result.lastInsertRowid),
+    };
+  }
+
+  async select<T>(query: string, values: unknown[] = []): Promise<T> {
+    const statement = this.db.prepare(toQmark(query));
+    return statement.all(...(values as never[])) as unknown as T;
+  }
+}
+
+/** sqlx uses $1 placeholders for SQLite; node:sqlite uses ?. */
+function toQmark(query: string): string {
+  return query.replace(/\$(\d+)/g, '?');
+}
+
+async function setup() {
+  const db = new TestDb();
+  const project = await createProject(db, 'demo', '/proj', 100);
+  return { db, project };
+}
+
+describe('project repositories', () => {
+  it('creates, counts, and deletes projects', async () => {
+    const { db, project } = await setup();
+    await insertNode(db, {
+      projectId: project.id,
+      path: '/proj/a.txt',
+      origin: 'project',
+      name: 'a.txt',
+      extension: 'txt',
+      size: 3,
+      mtime: 5,
+      x: 1,
+      y: 2,
+    });
+
+    const projects = await listProjects(db);
+    expect(projects).toHaveLength(1);
+    expect(projects[0]).toMatchObject({ name: 'demo', rootPath: '/proj', nodeCount: 1 });
+
+    await deleteProject(db, project.id);
+    expect(await listProjects(db)).toEqual([]);
+    expect(await listNodes(db, project.id)).toEqual([]);
+  });
+});
+
+describe('node repositories', () => {
+  it('inserts and updates node fields', async () => {
+    const { db, project } = await setup();
+    const node = await insertNode(db, {
+      projectId: project.id,
+      path: '/proj/a.txt',
+      origin: 'project',
+      name: 'a.txt',
+      extension: 'txt',
+      size: 3,
+      mtime: 5,
+      x: 1,
+      y: 2,
+    });
+    expect(node).toMatchObject({ name: 'a.txt', x: 1, y: 2, missing: false });
+
+    await updateNodePosition(db, node.id, 10, 20);
+    await updateNodeDescription(db, node.id, '第一个文件');
+    await updateNodeMetrics(db, node.id, { missing: true, size: 9, mtime: 8 });
+    const [updated] = await listNodes(db, project.id);
+    expect(updated).toMatchObject({
+      x: 10,
+      y: 20,
+      description: '第一个文件',
+      missing: true,
+      size: 9,
+      mtime: 8,
+    });
+  });
+
+  it('enforces one node per path within a project', async () => {
+    const { db, project } = await setup();
+    const input = {
+      projectId: project.id,
+      path: '/proj/a.txt',
+      origin: 'project' as const,
+      name: 'a.txt',
+      extension: 'txt',
+      size: 3,
+      mtime: 5,
+      x: 1,
+      y: 2,
+    };
+    await insertNode(db, input);
+    await expect(insertNode(db, input)).rejects.toThrow();
+  });
+});
+
+describe('edge repositories', () => {
+  async function nodesPair() {
+    const { db, project } = await setup();
+    const first = await insertNode(db, {
+      projectId: project.id,
+      path: '/proj/a.txt',
+      origin: 'project',
+      name: 'a.txt',
+      extension: 'txt',
+      size: 1,
+      mtime: 1,
+      x: 0,
+      y: 0,
+    });
+    const second = await insertNode(db, {
+      projectId: project.id,
+      path: '/proj/b.txt',
+      origin: 'project',
+      name: 'b.txt',
+      extension: 'txt',
+      size: 1,
+      mtime: 1,
+      x: 0,
+      y: 0,
+    });
+    return { db, project, first, second };
+  }
+
+  it('stores an undirected pair in canonical order and rejects duplicates', async () => {
+    const { db, project, first, second } = await nodesPair();
+    const edge = await insertEdge(db, {
+      projectId: project.id,
+      source: second.id,
+      target: first.id,
+      sourceHandle: 'right',
+      targetHandle: 'left',
+      label: '引用',
+    });
+    expect(edge.source).toBe(first.id);
+    expect(edge.target).toBe(second.id);
+    expect(edge.sourceHandle).toBe('left');
+    expect(edge.targetHandle).toBe('right');
+
+    await expect(
+      insertEdge(db, {
+        projectId: project.id,
+        source: first.id,
+        target: second.id,
+        sourceHandle: 'right',
+        targetHandle: 'left',
+      }),
+    ).rejects.toThrow();
+  });
+
+  it('updates labels and removes edges with their node', async () => {
+    const { db, project, first, second } = await nodesPair();
+    const edge = await insertEdge(db, {
+      projectId: project.id,
+      source: first.id,
+      target: second.id,
+      sourceHandle: null,
+      targetHandle: null,
+    });
+    await updateEdgeLabel(db, edge.id, '相关');
+    expect((await listEdges(db, project.id))[0].label).toBe('相关');
+
+    await deleteNode(db, first.id);
+    expect(await listEdges(db, project.id)).toEqual([]);
+    expect(await listNodes(db, project.id)).toHaveLength(1);
+  });
+});
