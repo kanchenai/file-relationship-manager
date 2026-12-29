@@ -207,6 +207,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const renameCancelledRef = useRef(false);
   const connectionMadeRef = useRef(false);
   const measuredSizesRef = useRef(new Map<string, { width: number; height: number }>());
+  const activeDragIdsRef = useRef<Set<string>>(new Set());
   const deletePromptResolverRef = useRef<((choice: RemoveNodesChoice) => void) | null>(null);
 
   const [project, setProject] = useState<ProjectRecord | null>(null);
@@ -385,10 +386,39 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       if (change.dragging === true) {
         hasDraggingChange = true;
         draggedIds.add(change.id);
+        activeDragIdsRef.current.add(change.id);
       }
     }
 
     if (!hasDraggingChange) {
+      const finalizedIds = new Set(
+        positionChanges
+          .filter(
+            (change) =>
+              change.dragging === false && activeDragIdsRef.current.has(change.id),
+          )
+          .map((change) => change.id),
+      );
+      if (finalizedIds.size > 0) {
+        // React Flow emits one last position change with `dragging: false`.
+        // Its internal drag items contain the raw pointer positions, so
+        // applying that change would drop the magnetic snap offset. Keep the
+        // last snapped positions that were committed while dragging.
+        const previousPositions = new Map<string, XYPosition>();
+        for (const node of nodesRef.current) {
+          if (finalizedIds.has(node.id)) {
+            previousPositions.set(node.id, { ...node.position });
+          }
+        }
+        const next = changes.applyTo(nodesRef.current).map((node) => {
+          const previousPosition = previousPositions.get(node.id);
+          return previousPosition ? { ...node, position: previousPosition } : node;
+        });
+        for (const id of finalizedIds) activeDragIdsRef.current.delete(id);
+        setSnapGuides(null);
+        commitNodes(next);
+        return;
+      }
       if (positionChanges.some((change) => change.dragging === false)) {
         setSnapGuides(null);
       }
@@ -452,6 +482,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
 
   function finishNodeDrag(dragged: FileFlowNode[]) {
     setSnapGuides(null);
+    activeDragIdsRef.current.clear();
     if (dragged.length === 0) return;
     const ids = new Set(dragged.map((node) => node.id));
     void persistPositions(nodesRef.current.filter((node) => ids.has(node.id)));
