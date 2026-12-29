@@ -600,15 +600,17 @@ body.is-dragging-file * {
 
 .file-node.is-selected {
   border-color: var(--accent);
+  /* Keep the focus ring inside the layout box so it never extends the
+     visual bounds used by magnetic snapping. */
   box-shadow:
-    0 0 0 1px var(--accent),
+    inset 0 0 0 1px var(--accent),
     0 6px 22px rgba(56, 189, 248, 0.25);
 }
 
 .file-node.is-match {
   border-color: #facc15;
   box-shadow:
-    0 0 0 1px #facc15,
+    inset 0 0 0 1px #facc15,
     0 0 22px rgba(250, 204, 21, 0.35);
 }
 

@@ -163,6 +163,9 @@ function snapRectForNode(
   node: FileFlowNode,
   sizes: Map<string, { width: number; height: number }>,
 ): SnapRect {
+  // React Flow measures the node's layout box (offsetWidth/offsetHeight).
+  // Selection and search rings are box-shadows, so they never alter these
+  // dimensions or the magnetic-snap anchors.
   const measured = sizes.get(node.id);
   const record = node.data.record;
   const width =
