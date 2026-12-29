@@ -4,11 +4,15 @@ import {
   ConnectionMode,
   Controls,
   ReactFlow,
+  SelectionMode,
   useReactFlow,
+  ViewportPortal,
   type Connection,
   type Edge,
   type EdgeTypes,
   type NodeTypes,
+  type OnConnectEnd,
+  type OnConnectStart,
   type OnEdgesChange,
   type OnNodeDrag,
   type OnNodesChange,
@@ -18,6 +22,7 @@ import {
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useEffect, useRef } from 'react';
 import type { FileFlowNode, LinkFlowEdge } from '../lib/flow';
+import type { SnapGuides } from '../lib/snapping';
 import { useBoard } from './BoardContext';
 import { FileNode } from './FileNode';
 import { LinkEdge } from './LinkEdge';
@@ -41,6 +46,9 @@ export interface CanvasBoardProps {
   onEdgesDelete: (edges: LinkFlowEdge[]) => void;
   isValidConnection: (connection: Edge | Connection) => boolean;
   onAddPaths: (paths: string[], position: XYPosition) => void;
+  onConnectStart: OnConnectStart;
+  onConnectEnd: OnConnectEnd;
+  snapGuides: SnapGuides | null;
 }
 
 export function CanvasBoard({
@@ -55,6 +63,9 @@ export function CanvasBoard({
   onEdgesDelete,
   isValidConnection,
   onAddPaths,
+  onConnectStart,
+  onConnectEnd,
+  snapGuides,
 }: CanvasBoardProps) {
   const board = useBoard();
   const { screenToFlowPosition } = useReactFlow();
@@ -105,12 +116,16 @@ export function CanvasBoard({
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
         onConnect={onConnect}
+        onConnectStart={onConnectStart}
+        onConnectEnd={onConnectEnd}
         onNodeDragStop={onNodeDragStop}
         onSelectionDragStop={onSelectionDragStop}
         onNodesDelete={onNodesDelete}
         onEdgesDelete={onEdgesDelete}
         isValidConnection={isValidConnection}
         connectionMode={ConnectionMode.Loose}
+        selectionMode={SelectionMode.Partial}
+        selectionKeyCode="Shift"
         deleteKeyCode={['Backspace', 'Delete']}
         zoomOnDoubleClick={false}
         fitView
@@ -140,6 +155,20 @@ export function CanvasBoard({
           color="#16223a"
           className="canvas-grid"
         />
+        <ViewportPortal>
+          {snapGuides?.vertical !== undefined && (
+            <div
+              className="snap-guide snap-guide-vertical"
+              style={{ left: snapGuides.vertical }}
+            />
+          )}
+          {snapGuides?.horizontal !== undefined && (
+            <div
+              className="snap-guide snap-guide-horizontal"
+              style={{ top: snapGuides.horizontal }}
+            />
+          )}
+        </ViewportPortal>
         <Controls showInteractive={false} position="bottom-right" />
       </ReactFlow>
     </div>

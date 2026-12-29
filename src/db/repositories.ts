@@ -267,15 +267,6 @@ export async function updateNodeName(db: SqlDb, id: number, name: string): Promi
   await db.execute('UPDATE nodes SET name = $1 WHERE id = $2', [name, id]);
 }
 
-export async function updateNodeSize(
-  db: SqlDb,
-  id: number,
-  width: number,
-  height: number,
-): Promise<void> {
-  await db.execute('UPDATE nodes SET width = $1, height = $2 WHERE id = $3', [width, height, id]);
-}
-
 export async function updateNodeWidth(db: SqlDb, id: number, width: number): Promise<void> {
   await db.execute('UPDATE nodes SET width = $1 WHERE id = $2', [width, id]);
 }

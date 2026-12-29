@@ -16,7 +16,6 @@ import {
   updateNodeName,
   updateNodeParent,
   updateNodePosition,
-  updateNodeSize,
   updateNodeWidth,
 } from './repositories';
 import type { SqlDb } from './types';
@@ -170,7 +169,6 @@ describe('node repositories', () => {
 
     await updateNodeParent(db, child.id, null, 30, 40);
     await updateNodeName(db, parent.id, '新名字');
-    await updateNodeSize(db, parent.id, 420, 310);
     const nodes = await listNodes(db, project.id);
     expect(nodes.find((item) => item.id === child.id)).toMatchObject({
       parentId: null,
@@ -179,8 +177,8 @@ describe('node repositories', () => {
     });
     expect(nodes.find((item) => item.id === parent.id)).toMatchObject({
       name: '新名字',
-      width: 420,
-      height: 310,
+      width: 320,
+      height: 200,
     });
   });
 });
@@ -282,5 +280,38 @@ describe('edge repositories', () => {
     await deleteNode(db, first.id);
     expect(await listEdges(db, project.id)).toEqual([]);
     expect(await listNodes(db, project.id)).toHaveLength(1);
+  });
+
+  it('allows one node to connect to multiple different nodes', async () => {
+    const { db, project, first, second } = await nodesPair();
+    const freeNode = await insertNode(db, {
+      projectId: project.id,
+      nodeType: 'parent',
+      path: '__parent__:multi',
+      origin: 'project',
+      name: '节点',
+      extension: '',
+      size: null,
+      mtime: null,
+      x: 0,
+      y: 0,
+    });
+
+    await insertEdge(db, {
+      projectId: project.id,
+      source: first.id,
+      target: second.id,
+      sourceHandle: null,
+      targetHandle: null,
+    });
+    await insertEdge(db, {
+      projectId: project.id,
+      source: first.id,
+      target: freeNode.id,
+      sourceHandle: null,
+      targetHandle: null,
+    });
+
+    expect(await listEdges(db, project.id)).toHaveLength(2);
   });
 });

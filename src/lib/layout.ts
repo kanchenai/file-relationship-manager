@@ -2,11 +2,9 @@
 export const FILE_NODE_WIDTH = 220;
 export const FILE_NODE_HEIGHT_ESTIMATE = 170;
 
-export const PARENT_HEADER_HEIGHT = 68;
-export const PARENT_PADDING = 16;
-export const PARENT_GAP = 16;
-export const PARENT_MIN_WIDTH = 320;
-export const PARENT_MIN_HEIGHT = 220;
-export const PARENT_MAX_COLUMNS = 3;
-export const PARENT_DEFAULT_WIDTH = PARENT_MIN_WIDTH;
-export const PARENT_DEFAULT_HEIGHT = PARENT_MIN_HEIGHT;
+/** Compact text-only parent nodes (folder or group). */
+export const PARENT_NODE_HEIGHT_ESTIMATE = 72;
+
+/** Gaps used when a dragged folder is expanded into a tree of nodes. */
+export const TREE_HORIZONTAL_GAP = 80;
+export const TREE_VERTICAL_GAP = 24;

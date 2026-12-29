@@ -36,22 +36,28 @@ describe('buildFolderTree', () => {
 });
 
 describe('layoutFolderTree', () => {
-  it('lays children out in up to three columns and sizes parents around them', () => {
-    const laidOut = layoutFolderTree(buildFolderTree(entries, '/proj', 'proj'));
-    expect(laidOut.width).toBe(992);
-    expect(laidOut.height).toBe(370);
+  it('places the tree left-to-right and records parent links', () => {
+    const layout = layoutFolderTree(buildFolderTree(entries, '/proj', 'proj'));
+    expect(layout.width).toBe(820);
+    expect(layout.height).toBe(752);
 
-    const [sub, a, b] = laidOut.children;
-    expect(sub).toMatchObject({ x: 16, y: 84, width: 488, height: 270 });
-    expect(a).toMatchObject({ x: 520, y: 84, width: 220, height: 170 });
-    expect(b).toMatchObject({ x: 756, y: 84 });
-
-    expect(sub.children[0]).toMatchObject({ x: 16, y: 84 });
-    expect(sub.children[1]).toMatchObject({ x: 252, y: 84 });
+    const byName = new Map(layout.nodes.map((node) => [node.name, node]));
+    expect(byName.get('proj')).toMatchObject({ x: 0, y: 340, parentPath: null });
+    expect(byName.get('sub')).toMatchObject({ x: 300, y: 146, parentPath: '/proj' });
+    expect(byName.get('c.txt')).toMatchObject({ x: 600, y: 0, parentPath: '/proj/sub' });
+    expect(byName.get('d.txt')).toMatchObject({ x: 600, y: 194, parentPath: '/proj/sub' });
+    expect(byName.get('a.txt')).toMatchObject({ x: 300, y: 388, parentPath: '/proj' });
+    expect(byName.get('b.txt')).toMatchObject({ x: 300, y: 582, parentPath: '/proj' });
   });
 
-  it('gives an empty folder the minimum size', () => {
-    const laidOut = layoutFolderTree(buildFolderTree([], '/empty', 'empty'));
-    expect(laidOut).toMatchObject({ width: 320, height: 220, children: [] });
+  it('lists parents before their children', () => {
+    const layout = layoutFolderTree(buildFolderTree(entries, '/proj', 'proj'));
+    expect(layout.nodes.map((node) => node.name)).toEqual(['proj', 'sub', 'c.txt', 'd.txt', 'a.txt', 'b.txt']);
+  });
+
+  it('gives an empty folder a single node', () => {
+    const layout = layoutFolderTree(buildFolderTree([], '/empty', 'empty'));
+    expect(layout.nodes).toHaveLength(1);
+    expect(layout.nodes[0]).toMatchObject({ x: 0, y: 0, parentPath: null });
   });
 });

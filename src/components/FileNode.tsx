@@ -98,93 +98,98 @@ export function FileNode({ id, data, selected }: NodeProps<FileFlowNode>) {
     <div
       ref={containerRef}
       style={isImage ? { width } : undefined}
-      className={`file-node ${selected ? 'is-selected' : ''} ${
-        record.missing ? 'is-missing' : ''
-      } ${matched ? 'is-match' : ''}`}
-      title={record.path}
-      onDoubleClick={(event) => {
-        if (editing) return;
-        event.stopPropagation();
-        board.previewNode(id);
-      }}
+      className="node-shell"
     >
-      <Handle id="left" type="source" position={Position.Left} className="node-handle" />
-      <Handle id="right" type="source" position={Position.Right} className="node-handle" />
+      <div
+        className={`file-node ${selected ? 'is-selected' : ''} ${
+          record.missing ? 'is-missing' : ''
+        } ${matched ? 'is-match' : ''}`}
+        title={record.path}
+        onDoubleClick={(event) => {
+          if (editing) return;
+          event.stopPropagation();
+          board.previewNode(id);
+        }}
+      >
+        <Handle id="left" type="source" position={Position.Left} className="node-handle" />
+        <Handle id="right" type="source" position={Position.Right} className="node-handle" />
 
-      {isImage && (
-        <div className="file-node-image">
-          {record.missing ? (
-            <div className="image-placeholder">
-              <ImageIcon size={28} />
-            </div>
-          ) : src ? (
-            <img src={src} alt={record.name} draggable={false} />
-          ) : (
-            <div className="image-placeholder">
-              <ImageIcon size={26} />
-              {error && <span className="thumb-error">预览失败</span>}
-            </div>
-          )}
-          {!record.missing && (
-            <div
-              className="image-resize-handle nodrag nopan"
-              title="拖动调整图片大小（保持比例）"
-              onPointerDown={onResizePointerDown}
-            >
-              <Maximize2 size={11} />
-            </div>
-          )}
-        </div>
-      )}
+        {isImage && (
+          <div className="file-node-image">
+            {record.missing ? (
+              <div className="image-placeholder">
+                <ImageIcon size={28} />
+              </div>
+            ) : src ? (
+              <img src={src} alt={record.name} draggable={false} />
+            ) : (
+              <div className="image-placeholder">
+                <ImageIcon size={26} />
+                {error && <span className="thumb-error">预览失败</span>}
+              </div>
+            )}
+            {!record.missing && (
+              <div
+                className="image-resize-handle nodrag nopan"
+                title="拖动调整图片大小（保持比例）"
+                onPointerDown={onResizePointerDown}
+              >
+                <Maximize2 size={11} />
+              </div>
+            )}
+          </div>
+        )}
 
-      <div className="file-node-body">
-        <div className="file-node-name-row">
-          <span className="file-node-kind">
-            <FileKindIcon extension={record.extension} size={14} />
-          </span>
-          <span className="file-node-name">{record.name}</span>
-          {record.missing && <span className="file-node-badge missing">文件缺失</span>}
-          {record.origin === 'external' && (
-            <span className="file-node-badge external">外部</span>
-          )}
+        <div className="file-node-body">
+          <div className="file-node-name-row">
+            <span className="file-node-kind">
+              <FileKindIcon extension={record.extension} size={14} />
+            </span>
+            <span className="file-node-name">{record.name}</span>
+            {record.missing && <span className="file-node-badge missing">文件缺失</span>}
+            {record.origin === 'external' && (
+              <span className="file-node-badge external">外部</span>
+            )}
+          </div>
         </div>
-        <div
-          className={`file-node-description nodrag nowheel nokey ${
-            editing ? 'is-editing' : ''
-          }`}
-          onDoubleClick={(event) => {
-            event.stopPropagation();
-            board.startEditingDescription(id);
-          }}
-        >
-          {editing ? (
-            <textarea
-              autoFocus
-              className="nodrag nowheel nokey"
-              rows={3}
-              value={draft}
-              placeholder="写点说明……"
-              onChange={(event) => setDraft(event.target.value)}
-              onBlur={commit}
-              onClick={(event) => event.stopPropagation()}
-              onDoubleClick={(event) => event.stopPropagation()}
-              onKeyDown={(event) => {
-                event.stopPropagation();
-                if (event.key === 'Enter' && !event.shiftKey) {
-                  event.preventDefault();
-                  commit();
-                } else if (event.key === 'Escape') {
-                  event.preventDefault();
-                  cancel();
-                }
-              }}
-            />
-          ) : record.description ? (
-            record.description
-          ) : (
-            <span className="description-placeholder">双击添加说明…</span>
-          )}
-        </div>
+      </div>
+
+      <div
+        className={`file-node-description nodrag nowheel nokey ${
+          editing ? 'is-editing' : ''
+        }`}
+        onDoubleClick={(event) => {
+          event.stopPropagation();
+          board.startEditingDescription(id);
+        }}
+      >
+        {editing ? (
+          <textarea
+            autoFocus
+            className="nodrag nowheel nokey"
+            rows={3}
+            value={draft}
+            placeholder="写点说明……"
+            onChange={(event) => setDraft(event.target.value)}
+            onBlur={commit}
+            onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault();
+                commit();
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
+                cancel();
+              }
+            }}
+          />
+        ) : record.description ? (
+          record.description
+        ) : (
+          <span className="description-placeholder">双击添加说明…</span>
+        )}
       </div>
     </div>
   );
