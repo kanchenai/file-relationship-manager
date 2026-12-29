@@ -1,8 +1,8 @@
-import { Box, Folder, Search, X } from 'lucide-react';
+import { Box, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { FileFlowNode } from '../lib/flow';
-import { isFolderNode } from '../lib/nodeKind';
+import { isTextNode } from '../lib/nodeKind';
 import { FileKindIcon } from './FileKindIcon';
 
 interface NodePickerDialogProps {
@@ -61,36 +61,33 @@ export function NodePickerDialog({
           {filtered.length === 0 ? (
             <div className="file-pick-empty">{emptyText}</div>
           ) : (
-            filtered.map((node) => (
-              <button
-                key={node.id}
-                className="node-pick-row"
-                type="button"
-                onClick={() => onPick(node.id)}
-              >
-                <span className="node-pick-icon">
-                  {node.data.record.nodeType === 'parent' ? (
-                    isFolderNode(node.data.record) ? (
-                      <Folder size={15} />
-                    ) : (
+            filtered.map((node) => {
+              const textNode = isTextNode(node.data.record);
+              return (
+                <button
+                  key={node.id}
+                  className="node-pick-row"
+                  type="button"
+                  onClick={() => onPick(node.id)}
+                >
+                  <span className="node-pick-icon">
+                    {textNode ? (
                       <Box size={15} />
-                    )
-                  ) : (
-                    <FileKindIcon extension={node.data.record.extension} size={15} />
-                  )}
-                </span>
-                <span className="node-pick-name">{node.data.record.name}</span>
-                <span className="node-pick-type">
-                  {node.data.record.nodeType === 'parent'
-                    ? isFolderNode(node.data.record)
-                      ? '文件夹'
-                      : '节点'
-                    : node.data.record.origin === 'external'
-                      ? '外部文件'
-                      : '文件'}
-                </span>
-              </button>
-            ))
+                    ) : (
+                      <FileKindIcon extension={node.data.record.extension} size={15} />
+                    )}
+                  </span>
+                  <span className="node-pick-name">{node.data.record.name}</span>
+                  <span className="node-pick-type">
+                    {textNode
+                      ? '文字节点'
+                      : node.data.record.origin === 'external'
+                        ? '外部文件'
+                        : '文件'}
+                  </span>
+                </button>
+              );
+            })
           )}
         </div>
         <div className="modal-footer">

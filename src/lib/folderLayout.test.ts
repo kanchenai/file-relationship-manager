@@ -19,7 +19,7 @@ const entries: ScanEntry[] = [
 ];
 
 describe('buildFolderTree', () => {
-  it('nests scan entries under folder nodes with the root as a parent', () => {
+  it('nests scan entries under folder entries with the root as a parent', () => {
     const tree = buildFolderTree(entries, '/proj', 'proj');
     expect(tree.kind).toBe('parent');
     expect(tree.name).toBe('proj');

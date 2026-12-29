@@ -1,19 +1,18 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { Box, ChevronDown, ChevronRight, Folder } from 'lucide-react';
+import { Box, ChevronDown, ChevronRight } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { FileFlowNode } from '../lib/flow';
-import { isFolderNode } from '../lib/nodeKind';
 import { nodeMatchesQuery } from '../lib/search';
 import { useBoard } from './BoardContext';
 
 /**
- * A free node is an ordinary canvas node (same compact card as a non-image
- * file) that does not need an associated file. It represents a folder (folder
- * icon) or an arbitrary manual node (generic icon). All relationships are
- * ordinary edges, and any node may connect to any number of other nodes. The
- * persisted node type remains the legacy value "parent".
+ * A text node is a non-file canvas node. Manually created nodes and nodes
+ * created from dropped folders share this component, style and generic icon.
+ * Ownership makes a text node a child or parent of other nodes; ordinary
+ * relationships remain independent dashed edges. The persisted node type
+ * remains the legacy value "parent".
  */
-export function ParentNode({ id, data, selected }: NodeProps<FileFlowNode>) {
+export function TextNode({ id, data, selected }: NodeProps<FileFlowNode>) {
   const board = useBoard();
   const record = data.record;
   const editingName = board.renamingNodeId === id;
@@ -63,7 +62,7 @@ export function ParentNode({ id, data, selected }: NodeProps<FileFlowNode>) {
   return (
     <div className="node-shell">
       <div
-        className={`file-node parent-node ${selected ? 'is-selected' : ''} ${
+        className={`file-node text-node ${selected ? 'is-selected' : ''} ${
           matched ? 'is-match' : ''
         }`}
         title={record.name}
@@ -74,7 +73,7 @@ export function ParentNode({ id, data, selected }: NodeProps<FileFlowNode>) {
         <div className="file-node-body">
           <div className="file-node-name-row">
           <span className="file-node-kind">
-            {isFolderNode(record) ? <Folder size={14} /> : <Box size={14} />}
+            <Box size={14} />
           </span>
             {editingName ? (
               <input
