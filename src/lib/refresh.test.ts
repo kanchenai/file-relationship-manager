@@ -5,12 +5,16 @@ import type { NodeRecord, PathStat, ScanEntry } from './types';
 function node(partial: Partial<NodeRecord> & Pick<NodeRecord, 'id' | 'path' | 'origin'>): NodeRecord {
   return {
     projectId: 1,
+    nodeType: 'file',
+    parentId: null,
     name: partial.path.split('/').pop() ?? partial.path,
     extension: '',
     size: null,
     mtime: null,
     x: 0,
     y: 0,
+    width: null,
+    height: null,
     description: '',
     missing: false,
     ...partial,
@@ -20,6 +24,7 @@ function node(partial: Partial<NodeRecord> & Pick<NodeRecord, 'id' | 'path' | 'o
 const externalStat: PathStat = {
   path: '/outside/logo.png',
   exists: true,
+  isDir: false,
   size: 42,
   mtime: 7,
 };
@@ -37,7 +42,7 @@ describe('computeRefreshPatches', () => {
   ];
   const stats: PathStat[] = [
     externalStat,
-    { path: '/outside/gone.png', exists: false, size: null, mtime: null },
+    { path: '/outside/gone.png', exists: false, isDir: false, size: null, mtime: null },
   ];
 
   it('marks missing project and external files while keeping the node', () => {
@@ -55,5 +60,16 @@ describe('computeRefreshPatches', () => {
     expect(patches[0].missing).toBe(true);
     expect(patches[1].missing).toBe(true);
     expect(patches[2]).toEqual({ id: 3, missing: false, size: 42, mtime: 7 });
+  });
+
+  it('skips parent container nodes', () => {
+    const container = node({
+      id: 9,
+      path: '/proj/group',
+      origin: 'project',
+      nodeType: 'parent',
+    });
+    const patches = computeRefreshPatches([container], [], []);
+    expect(patches).toEqual([]);
   });
 });

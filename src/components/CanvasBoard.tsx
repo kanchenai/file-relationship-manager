@@ -21,8 +21,9 @@ import type { FileFlowNode, LinkFlowEdge } from '../lib/flow';
 import { useBoard } from './BoardContext';
 import { FileNode } from './FileNode';
 import { LinkEdge } from './LinkEdge';
+import { ParentNode } from './ParentNode';
 
-const nodeTypes = { file: FileNode } satisfies NodeTypes;
+const nodeTypes = { file: FileNode, parent: ParentNode } satisfies NodeTypes;
 const edgeTypes = { link: LinkEdge } satisfies EdgeTypes;
 
 /** Roughly half a node card, so a file dropped at the cursor lands centered. */

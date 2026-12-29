@@ -8,6 +8,8 @@ export interface ScanEntry {
 
 export type FileOrigin = 'project' | 'external';
 
+export type NodeType = 'file' | 'parent';
+
 export interface ProjectRecord {
   id: number;
   name: string;
@@ -23,14 +25,18 @@ export interface ProjectSummary extends ProjectRecord {
 export interface NodeRecord {
   id: number;
   projectId: number;
+  nodeType: NodeType;
   path: string;
   origin: FileOrigin;
+  parentId: number | null;
   name: string;
   extension: string;
   size: number | null;
   mtime: number | null;
   x: number;
   y: number;
+  width: number | null;
+  height: number | null;
   description: string;
   missing: boolean;
 }
@@ -55,6 +61,7 @@ export interface TreeNode {
 export interface PathStat {
   path: string;
   exists: boolean;
+  isDir: boolean;
   size: number | null;
   mtime: number | null;
 }

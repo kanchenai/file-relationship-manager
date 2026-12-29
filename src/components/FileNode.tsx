@@ -1,31 +1,38 @@
-import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { Image as ImageIcon } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Handle, Position, useReactFlow, type NodeProps } from '@xyflow/react';
+import { Image as ImageIcon, Maximize2 } from 'lucide-react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { useImageDataUrl } from '../hooks/useImageDataUrl';
 import type { FileFlowNode } from '../lib/flow';
 import { isImageExtension } from '../lib/fileKind';
+import { FILE_NODE_WIDTH } from '../lib/layout';
 import { nodeMatchesQuery } from '../lib/search';
 import { useBoard } from './BoardContext';
 import { FileKindIcon } from './FileKindIcon';
 
 export function FileNode({ id, data, selected }: NodeProps<FileFlowNode>) {
   const board = useBoard();
+  const { getZoom } = useReactFlow();
   const record = data.record;
   const isImage = isImageExtension(record.extension);
   const containerRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const { src, error } = useImageDataUrl(
     record.path,
-    320,
+    1024,
     isImage && !record.missing && visible,
   );
   const editing = board.editingNodeId === id;
   const [draft, setDraft] = useState(record.description);
+  const [width, setWidth] = useState(record.width ?? FILE_NODE_WIDTH);
   const matched = nodeMatchesQuery(record, board.query);
 
   useEffect(() => {
     if (editing) setDraft(record.description);
   }, [editing, record.description]);
+
+  useEffect(() => {
+    setWidth(record.width ?? FILE_NODE_WIDTH);
+  }, [record.width]);
 
   // Thumbnails are only decoded once the node nears the viewport.
   useEffect(() => {
@@ -58,9 +65,39 @@ export function FileNode({ id, data, selected }: NodeProps<FileFlowNode>) {
     board.stopEditingDescription();
   };
 
+  const onResizePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const startX = event.clientX;
+    const startWidth = width;
+    const widthAt = (clientX: number) => {
+      const zoom = getZoom() || 1;
+      return Math.round(Math.max(80, Math.min(1200, startWidth + (clientX - startX) / zoom)));
+    };
+
+    const onMove = (moveEvent: PointerEvent) => {
+      setWidth(widthAt(moveEvent.clientX));
+    };
+    const onUp = (upEvent: PointerEvent) => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      const finalWidth = widthAt(upEvent.clientX);
+      setWidth(finalWidth);
+      if (finalWidth !== (record.width ?? FILE_NODE_WIDTH)) {
+        board.resizeImageNode(id, finalWidth);
+      }
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
   return (
     <div
       ref={containerRef}
+      style={isImage ? { width } : undefined}
       className={`file-node ${selected ? 'is-selected' : ''} ${
         record.missing ? 'is-missing' : ''
       } ${matched ? 'is-match' : ''}`}
@@ -74,27 +111,43 @@ export function FileNode({ id, data, selected }: NodeProps<FileFlowNode>) {
       <Handle id="left" type="source" position={Position.Left} className="node-handle" />
       <Handle id="right" type="source" position={Position.Right} className="node-handle" />
 
-      <div className="file-node-thumb">
-        {isImage && !record.missing ? (
-          src ? (
+      {isImage && (
+        <div className="file-node-image">
+          {record.missing ? (
+            <div className="image-placeholder">
+              <ImageIcon size={28} />
+            </div>
+          ) : src ? (
             <img src={src} alt={record.name} draggable={false} />
           ) : (
-            <div className="thumb-placeholder">
+            <div className="image-placeholder">
               <ImageIcon size={26} />
               {error && <span className="thumb-error">预览失败</span>}
             </div>
-          )
-        ) : (
-          <div className="thumb-placeholder">
-            <FileKindIcon extension={record.extension} size={30} />
-          </div>
-        )}
-        {record.missing && <span className="missing-badge">文件缺失</span>}
-        {record.origin === 'external' && <span className="external-badge">外部</span>}
-      </div>
+          )}
+          {!record.missing && (
+            <div
+              className="image-resize-handle nodrag nopan"
+              title="拖动调整图片大小（保持比例）"
+              onPointerDown={onResizePointerDown}
+            >
+              <Maximize2 size={11} />
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="file-node-body">
-        <div className="file-node-name">{record.name}</div>
+        <div className="file-node-name-row">
+          <span className="file-node-kind">
+            <FileKindIcon extension={record.extension} size={14} />
+          </span>
+          <span className="file-node-name">{record.name}</span>
+          {record.missing && <span className="file-node-badge missing">文件缺失</span>}
+          {record.origin === 'external' && (
+            <span className="file-node-badge external">外部</span>
+          )}
+        </div>
         <div
           className={`file-node-description nodrag nowheel nokey ${
             editing ? 'is-editing' : ''

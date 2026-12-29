@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
-import { SCHEMA_STATEMENTS } from './schema';
+import { SCHEMA_STATEMENTS, nodeColumnMigrationStatements } from './schema';
 import {
   createProject,
   deleteNode,
@@ -13,7 +13,11 @@ import {
   updateEdgeLabel,
   updateNodeDescription,
   updateNodeMetrics,
+  updateNodeName,
+  updateNodeParent,
   updateNodePosition,
+  updateNodeSize,
+  updateNodeWidth,
 } from './repositories';
 import type { SqlDb } from './types';
 
@@ -97,10 +101,12 @@ describe('node repositories', () => {
     await updateNodePosition(db, node.id, 10, 20);
     await updateNodeDescription(db, node.id, '第一个文件');
     await updateNodeMetrics(db, node.id, { missing: true, size: 9, mtime: 8 });
+    await updateNodeWidth(db, node.id, 326);
     const [updated] = await listNodes(db, project.id);
     expect(updated).toMatchObject({
       x: 10,
       y: 20,
+      width: 326,
       description: '第一个文件',
       missing: true,
       size: 9,
@@ -123,6 +129,87 @@ describe('node repositories', () => {
     };
     await insertNode(db, input);
     await expect(insertNode(db, input)).rejects.toThrow();
+  });
+
+  it('stores container nodes with parent links, size, and names', async () => {
+    const { db, project } = await setup();
+    const parent = await insertNode(db, {
+      projectId: project.id,
+      nodeType: 'parent',
+      path: '__parent__:1',
+      origin: 'project',
+      name: '分组',
+      extension: '',
+      size: null,
+      mtime: null,
+      x: 1,
+      y: 2,
+      width: 320,
+      height: 200,
+    });
+    expect(parent).toMatchObject({
+      nodeType: 'parent',
+      parentId: null,
+      width: 320,
+      height: 200,
+    });
+
+    const child = await insertNode(db, {
+      projectId: project.id,
+      parentId: parent.id,
+      path: '/proj/a.txt',
+      origin: 'project',
+      name: 'a.txt',
+      extension: 'txt',
+      size: 3,
+      mtime: 5,
+      x: 10,
+      y: 20,
+    });
+    expect(child.parentId).toBe(parent.id);
+
+    await updateNodeParent(db, child.id, null, 30, 40);
+    await updateNodeName(db, parent.id, '新名字');
+    await updateNodeSize(db, parent.id, 420, 310);
+    const nodes = await listNodes(db, project.id);
+    expect(nodes.find((item) => item.id === child.id)).toMatchObject({
+      parentId: null,
+      x: 30,
+      y: 40,
+    });
+    expect(nodes.find((item) => item.id === parent.id)).toMatchObject({
+      name: '新名字',
+      width: 420,
+      height: 310,
+    });
+  });
+});
+
+describe('schema migrations', () => {
+  it('adds container columns to an existing v1 nodes table', () => {
+    const db = new DatabaseSync(':memory:');
+    db.exec(`CREATE TABLE nodes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL,
+      path TEXT NOT NULL,
+      origin TEXT NOT NULL,
+      name TEXT NOT NULL,
+      extension TEXT NOT NULL DEFAULT '',
+      size INTEGER,
+      mtime INTEGER,
+      x REAL NOT NULL,
+      y REAL NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      missing INTEGER NOT NULL DEFAULT 0
+    )`);
+    const before = db.prepare('PRAGMA table_info(nodes)').all() as Array<{ name: string }>;
+    for (const statement of nodeColumnMigrationStatements(before.map((column) => column.name))) {
+      db.exec(statement);
+    }
+    const after = db.prepare('PRAGMA table_info(nodes)').all() as Array<{ name: string }>;
+    expect(after.map((column) => column.name)).toEqual(
+      expect.arrayContaining(['node_type', 'parent_id', 'width', 'height']),
+    );
   });
 });
 

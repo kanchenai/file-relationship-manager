@@ -3,6 +3,7 @@ import type {
   EdgeRecord,
   FileOrigin,
   NodeRecord,
+  NodeType,
   ProjectRecord,
   ProjectSummary,
 } from '../lib/types';
@@ -20,14 +21,18 @@ interface ProjectRow {
 interface NodeRow {
   id: number;
   projectId: number;
+  nodeType: string;
   path: string;
   origin: string;
+  parentId: number | null;
   name: string;
   extension: string;
   size: number | null;
   mtime: number | null;
   x: number;
   y: number;
+  width: number | null;
+  height: number | null;
   description: string;
   missing: number;
 }
@@ -56,14 +61,18 @@ function mapNode(row: NodeRow): NodeRecord {
   return {
     id: Number(row.id),
     projectId: Number(row.projectId),
+    nodeType: row.nodeType === 'parent' ? 'parent' : 'file',
     path: row.path,
     origin: row.origin === 'external' ? 'external' : 'project',
+    parentId: row.parentId === null || row.parentId === undefined ? null : Number(row.parentId),
     name: row.name,
     extension: row.extension,
     size: row.size === null ? null : Number(row.size),
     mtime: row.mtime === null ? null : Number(row.mtime),
     x: Number(row.x),
     y: Number(row.y),
+    width: row.width === null || row.width === undefined ? null : Number(row.width),
+    height: row.height === null || row.height === undefined ? null : Number(row.height),
     description: row.description,
     missing: Boolean(row.missing),
   };
@@ -146,23 +155,29 @@ export async function deleteProject(db: SqlDb, id: number): Promise<void> {
 
 export interface NewNodeInput {
   projectId: number;
+  nodeType?: NodeType;
   path: string;
   origin: FileOrigin;
+  parentId?: number | null;
   name: string;
   extension: string;
   size: number | null;
   mtime: number | null;
   x: number;
   y: number;
+  width?: number | null;
+  height?: number | null;
   description?: string;
   missing?: boolean;
 }
 
+const NODE_COLUMNS = `id, project_id AS projectId, node_type AS nodeType, path, origin,
+  parent_id AS parentId, name, extension, size, mtime, x, y, width, height,
+  description, missing`;
+
 export async function getNode(db: SqlDb, id: number): Promise<NodeRecord | null> {
   const rows = await db.select<NodeRow[]>(
-    `SELECT id, project_id AS projectId, path, origin, name, extension, size, mtime,
-            x, y, description, missing
-     FROM nodes WHERE id = $1`,
+    `SELECT ${NODE_COLUMNS} FROM nodes WHERE id = $1`,
     [id],
   );
   return rows[0] ? mapNode(rows[0]) : null;
@@ -170,9 +185,7 @@ export async function getNode(db: SqlDb, id: number): Promise<NodeRecord | null>
 
 export async function listNodes(db: SqlDb, projectId: number): Promise<NodeRecord[]> {
   const rows = await db.select<NodeRow[]>(
-    `SELECT id, project_id AS projectId, path, origin, name, extension, size, mtime,
-            x, y, description, missing
-     FROM nodes WHERE project_id = $1 ORDER BY id`,
+    `SELECT ${NODE_COLUMNS} FROM nodes WHERE project_id = $1 ORDER BY id`,
     [projectId],
   );
   return rows.map(mapNode);
@@ -181,18 +194,23 @@ export async function listNodes(db: SqlDb, projectId: number): Promise<NodeRecor
 export async function insertNode(db: SqlDb, input: NewNodeInput): Promise<NodeRecord> {
   const result = await db.execute(
     `INSERT INTO nodes
-       (project_id, path, origin, name, extension, size, mtime, x, y, description, missing)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+       (project_id, node_type, path, origin, parent_id, name, extension, size, mtime,
+        x, y, width, height, description, missing)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
     [
       input.projectId,
+      input.nodeType ?? 'file',
       input.path,
       input.origin,
+      input.parentId ?? null,
       input.name,
       input.extension,
       input.size,
       input.mtime,
       input.x,
       input.y,
+      input.width ?? null,
+      input.height ?? null,
       input.description ?? '',
       input.missing ?? false,
     ],
@@ -230,6 +248,36 @@ export async function updateNodeMetrics(
     metrics.mtime,
     id,
   ]);
+}
+
+export async function updateNodeParent(
+  db: SqlDb,
+  id: number,
+  parentId: number | null,
+  x: number,
+  y: number,
+): Promise<void> {
+  await db.execute(
+    'UPDATE nodes SET parent_id = $1, x = $2, y = $3 WHERE id = $4',
+    [parentId, x, y, id],
+  );
+}
+
+export async function updateNodeName(db: SqlDb, id: number, name: string): Promise<void> {
+  await db.execute('UPDATE nodes SET name = $1 WHERE id = $2', [name, id]);
+}
+
+export async function updateNodeSize(
+  db: SqlDb,
+  id: number,
+  width: number,
+  height: number,
+): Promise<void> {
+  await db.execute('UPDATE nodes SET width = $1, height = $2 WHERE id = $3', [width, height, id]);
+}
+
+export async function updateNodeWidth(db: SqlDb, id: number, width: number): Promise<void> {
+  await db.execute('UPDATE nodes SET width = $1 WHERE id = $2', [width, id]);
 }
 
 export async function deleteNode(db: SqlDb, id: number): Promise<void> {

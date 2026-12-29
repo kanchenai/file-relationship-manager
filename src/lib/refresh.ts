@@ -25,22 +25,24 @@ export function computeRefreshPatches(
   }
   const statMap = new Map(stats.map((stat) => [stat.path, stat]));
 
-  return nodes.map((node) => {
-    if (node.origin === 'project' && scanEntries) {
-      const scanned = scanFiles.get(node.path);
+  return nodes
+    .filter((node) => node.nodeType === 'file')
+    .map((node) => {
+      if (node.origin === 'project' && scanEntries) {
+        const scanned = scanFiles.get(node.path);
+        return {
+          id: node.id,
+          missing: !scanned,
+          size: scanned?.size ?? null,
+          mtime: scanned?.mtime ?? null,
+        };
+      }
+      const stat = statMap.get(node.path);
       return {
         id: node.id,
-        missing: !scanned,
-        size: scanned?.size ?? null,
-        mtime: scanned?.mtime ?? null,
+        missing: !stat?.exists,
+        size: stat?.size ?? null,
+        mtime: stat?.mtime ?? null,
       };
-    }
-    const stat = statMap.get(node.path);
-    return {
-      id: node.id,
-      missing: !stat?.exists,
-      size: stat?.size ?? null,
-      mtime: stat?.mtime ?? null,
-    };
-  });
+    });
 }

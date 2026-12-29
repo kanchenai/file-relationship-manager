@@ -5,9 +5,14 @@ export interface BoardActions {
   query: string;
   editingNodeId: string | null;
   editingEdgeId: string | null;
+  renamingNodeId: string | null;
   startEditingDescription(nodeId: string): void;
   stopEditingDescription(): void;
   updateDescription(nodeId: string, description: string): void;
+  startRenamingNode(nodeId: string): void;
+  stopRenamingNode(): void;
+  updateNodeName(nodeId: string, name: string): void;
+  resizeImageNode(nodeId: string, width: number): void;
   startEditingEdgeLabel(edgeId: string): void;
   stopEditingEdgeLabel(): void;
   updateEdgeLabel(edgeId: string, label: string): void;

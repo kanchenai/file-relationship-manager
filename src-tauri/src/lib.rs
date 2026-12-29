@@ -89,6 +89,7 @@ fn scan_folder(root: String) -> Result<Vec<ScanEntry>, String> {
 struct PathStat {
     path: String,
     exists: bool,
+    is_dir: bool,
     size: Option<u64>,
     mtime: Option<u64>,
 }
@@ -105,6 +106,7 @@ fn stat_paths(paths: Vec<String>) -> Vec<PathStat> {
                 PathStat {
                     path,
                     exists: true,
+                    is_dir,
                     size: if is_dir { None } else { Some(meta.len()) },
                     mtime: mtime_ms(&meta),
                 }
@@ -112,6 +114,7 @@ fn stat_paths(paths: Vec<String>) -> Vec<PathStat> {
             Err(_) => PathStat {
                 path,
                 exists: false,
+                is_dir: false,
                 size: None,
                 mtime: None,
             },
@@ -260,13 +263,20 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("a.txt");
         fs::write(&file, "abc").unwrap();
+        let folder = dir.path().join("folder");
+        fs::create_dir(&folder).unwrap();
         let stats = stat_paths(vec![
             file.to_string_lossy().to_string(),
+            folder.to_string_lossy().to_string(),
             dir.path().join("nope.txt").to_string_lossy().to_string(),
         ]);
         assert!(stats[0].exists);
         assert_eq!(stats[0].size, Some(3));
-        assert!(!stats[1].exists);
+        assert!(!stats[0].is_dir);
+        assert!(stats[1].exists);
+        assert!(stats[1].is_dir);
+        assert!(!stats[2].exists);
+        assert!(!stats[2].is_dir);
     }
 
     #[test]

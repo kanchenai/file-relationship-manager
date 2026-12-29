@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Folder, FolderOpen } from 'lucide-react';
-import { useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { extensionOf } from '../lib/paths';
 import type { TreeNode } from '../lib/types';
 import { FileKindIcon } from './FileKindIcon';
@@ -7,7 +7,7 @@ import { FileKindIcon } from './FileKindIcon';
 interface FileTreePanelProps {
   tree: TreeNode[];
   forceExpanded?: boolean;
-  onFileDragStart(
+  onItemDragStart(
     path: string,
     name: string,
     event: ReactPointerEvent<HTMLDivElement>,
@@ -20,7 +20,7 @@ interface TreeItemProps {
   expanded: Set<string>;
   forceExpanded: boolean;
   onToggle(path: string): void;
-  onFileDragStart(
+  onItemDragStart(
     path: string,
     name: string,
     event: ReactPointerEvent<HTMLDivElement>,
@@ -33,23 +33,43 @@ function TreeItem({
   expanded,
   forceExpanded,
   onToggle,
-  onFileDragStart,
+  onItemDragStart,
 }: TreeItemProps) {
+  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
+
   if (node.isDir) {
     const open = forceExpanded || expanded.has(node.path);
     return (
       <li>
-        <button
+        <div
           className="tree-row tree-dir"
           style={{ paddingLeft: 8 + depth * 14 }}
-          onClick={() => onToggle(node.path)}
+          role="button"
+          tabIndex={0}
           title={node.path}
-          type="button"
+          onPointerDown={(event) => {
+            pointerStartRef.current = { x: event.clientX, y: event.clientY };
+            onItemDragStart(node.path, node.name, event);
+          }}
+          onClick={(event) => {
+            const start = pointerStartRef.current;
+            pointerStartRef.current = null;
+            if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) {
+              return;
+            }
+            onToggle(node.path);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault();
+              onToggle(node.path);
+            }
+          }}
         >
           {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           {open ? <FolderOpen size={15} /> : <Folder size={15} />}
           <span className="tree-name">{node.name}</span>
-        </button>
+        </div>
         {open && node.children.length > 0 && (
           <ul>
             {node.children.map((child) => (
@@ -60,7 +80,7 @@ function TreeItem({
                 expanded={expanded}
                 forceExpanded={forceExpanded}
                 onToggle={onToggle}
-                onFileDragStart={onFileDragStart}
+                onItemDragStart={onItemDragStart}
               />
             ))}
           </ul>
@@ -74,7 +94,7 @@ function TreeItem({
       <div
         className="tree-row tree-file"
         style={{ paddingLeft: 8 + depth * 14 + 16 }}
-        onPointerDown={(event) => onFileDragStart(node.path, node.name, event)}
+        onPointerDown={(event) => onItemDragStart(node.path, node.name, event)}
         title={node.path}
       >
         <FileKindIcon extension={extensionOf(node.path)} size={15} />
@@ -87,7 +107,7 @@ function TreeItem({
 export function FileTreePanel({
   tree,
   forceExpanded = false,
-  onFileDragStart,
+  onItemDragStart,
 }: FileTreePanelProps) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
@@ -119,7 +139,7 @@ export function FileTreePanel({
                 expanded={expanded}
                 forceExpanded={forceExpanded}
                 onToggle={toggle}
-                onFileDragStart={onFileDragStart}
+                onItemDragStart={onItemDragStart}
               />
             ))}
           </ul>
