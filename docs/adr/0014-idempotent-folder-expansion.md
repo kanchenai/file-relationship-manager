@@ -3,6 +3,7 @@
 状态：已接受
 
 > 文中「文件夹节点」指由文件夹展开产生的文字节点，不是独立节点类型；外观统一见 [0015](./0015-folder-nodes-become-text-nodes.md)。
+> 默认归属仍由文件夹展开建立，但后续可在连线上改为关联；规则见 [0016](./0016-connection-defaults-and-line-types.md)。
 
 ## 背景
 

@@ -18,6 +18,7 @@ function node(
     nodeType: 'file',
     path: `/proj/${partial.id}`,
     origin: 'project',
+    parentLabel: '',
     name: `node-${partial.id}`,
     extension: '',
     size: null,

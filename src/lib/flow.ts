@@ -14,6 +14,8 @@ export type LinkEdgeData = {
 
 export type LinkFlowEdge = Edge<LinkEdgeData, 'link'>;
 
+const HIERARCHY_EDGE_PREFIX = 'hierarchy:';
+
 export function toFlowNode(record: NodeRecord): FileFlowNode {
   if (record.nodeType === 'parent') {
     return {
@@ -49,16 +51,25 @@ export function toFlowEdge(record: EdgeRecord): LinkFlowEdge {
 export function toHierarchyEdge(parent: FileFlowNode, child: FileFlowNode): LinkFlowEdge {
   const childToRight = child.position.x >= parent.position.x;
   return {
-    id: `hierarchy:${parent.id}->${child.id}`,
+    id: `${HIERARCHY_EDGE_PREFIX}${parent.id}->${child.id}`,
     source: parent.id,
     target: child.id,
     sourceHandle: childToRight ? 'right' : 'left',
     targetHandle: childToRight ? 'left' : 'right',
     type: 'link',
     className: 'hierarchy-edge',
-    data: { label: '', kind: 'hierarchy' },
+    data: { label: child.data.record.parentLabel, kind: 'hierarchy' },
     selectable: false,
     deletable: false,
     focusable: false,
   };
+}
+
+export function parseHierarchyEdgeId(
+  edgeId: string,
+): { parentId: number; childId: number } | null {
+  if (!edgeId.startsWith(HIERARCHY_EDGE_PREFIX)) return null;
+  const match = edgeId.slice(HIERARCHY_EDGE_PREFIX.length).match(/^(\d+)->(\d+)$/);
+  if (!match) return null;
+  return { parentId: Number(match[1]), childId: Number(match[2]) };
 }

@@ -29,6 +29,7 @@ export interface NodeRecord {
   path: string;
   origin: FileOrigin;
   parentId: number | null;
+  parentLabel: string;
   name: string;
   extension: string;
   size: number | null;

@@ -915,10 +915,6 @@ body.is-dragging-file * {
   color: var(--text);
 }
 
-.react-flow__edge.hierarchy-edge {
-  pointer-events: none;
-}
-
 .react-flow__controls-button {
   background: #0d1930;
   border-bottom: 1px solid #1c2b45;

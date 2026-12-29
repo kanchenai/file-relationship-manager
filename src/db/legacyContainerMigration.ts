@@ -75,10 +75,9 @@ export async function migrateLegacyContainers(db: SqlDb): Promise<void> {
   }
 
   for (const update of migration.nodes) {
-    await db.execute('UPDATE nodes SET x = $1, y = $2, parent_id = NULL WHERE id = $3', [
-      update.x,
-      update.y,
-      update.id,
-    ]);
+    await db.execute(
+      "UPDATE nodes SET x = $1, y = $2, parent_id = NULL, parent_label = '' WHERE id = $3",
+      [update.x, update.y, update.id],
+    );
   }
 }

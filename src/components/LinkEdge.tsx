@@ -52,14 +52,14 @@ export function LinkEdge({
       <BaseEdge
         id={id}
         path={edgePath}
-        interactionWidth={isHierarchy ? 0 : 24}
+        interactionWidth={24}
         style={{
           stroke: selected || editing ? '#38bdf8' : isHierarchy ? '#8fb3d9' : '#5f7896',
           strokeWidth: selected || editing ? 2 : isHierarchy ? 1.8 : 1.5,
           strokeDasharray: isHierarchy ? undefined : '6 5',
         }}
       />
-      {!isHierarchy && (editing || label) && (
+      {(editing || label) && (
         <EdgeLabelRenderer>
           <div
             className="edge-label"
@@ -77,7 +77,7 @@ export function LinkEdge({
                 autoFocus
                 className="edge-label-input nodrag nokey"
                 value={draft}
-                placeholder="写点关联说明…"
+                placeholder="写点连线说明…"
                 onChange={(event) => setDraft(event.target.value)}
                 onBlur={commit}
                 onClick={(event) => event.stopPropagation()}

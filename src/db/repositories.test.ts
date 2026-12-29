@@ -20,6 +20,7 @@ import {
   updateNodeMetrics,
   updateNodeName,
   updateNodeParentId,
+  updateNodeParentLabel,
   updateNodePosition,
   updateNodeWidth,
   updateNodeNote,
@@ -226,6 +227,49 @@ describe('node repositories', () => {
       null,
     );
   });
+
+  it('stores a label on an ownership relation and clears it when the child is promoted', async () => {
+    const { db, project } = await setup();
+    const parent = await insertNode(db, {
+      projectId: project.id,
+      nodeType: 'parent',
+      path: '__parent__:label',
+      origin: 'project',
+      name: '父节点',
+      extension: '',
+      size: null,
+      mtime: null,
+      x: 0,
+      y: 0,
+    });
+    const child = await insertNode(db, {
+      projectId: project.id,
+      path: '/proj/labeled.txt',
+      origin: 'project',
+      name: 'labeled.txt',
+      extension: 'txt',
+      size: 1,
+      mtime: 1,
+      x: 0,
+      y: 0,
+    });
+
+    await updateNodeParentId(db, child.id, parent.id, '从属说明');
+    expect((await listNodes(db, project.id)).find((item) => item.id === child.id)).toMatchObject({
+      parentId: parent.id,
+      parentLabel: '从属说明',
+    });
+    await updateNodeParentLabel(db, child.id, '改名后的从属说明');
+    expect((await listNodes(db, project.id)).find((item) => item.id === child.id)?.parentLabel).toBe(
+      '改名后的从属说明',
+    );
+
+    await deleteNode(db, parent.id);
+    expect((await listNodes(db, project.id)).find((item) => item.id === child.id)).toMatchObject({
+      parentId: null,
+      parentLabel: '',
+    });
+  });
 });
 
 describe('schema migrations', () => {
@@ -251,7 +295,7 @@ describe('schema migrations', () => {
     }
     const after = db.prepare('PRAGMA table_info(nodes)').all() as Array<{ name: string }>;
     expect(after.map((column) => column.name)).toEqual(
-      expect.arrayContaining(['node_type', 'parent_id', 'width', 'height']),
+      expect.arrayContaining(['node_type', 'parent_id', 'width', 'height', 'collapsed', 'parent_label']),
     );
   });
 });

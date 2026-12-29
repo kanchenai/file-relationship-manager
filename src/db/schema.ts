@@ -24,6 +24,7 @@ export const SCHEMA_STATEMENTS: string[] = [
     description TEXT NOT NULL DEFAULT '',
     missing INTEGER NOT NULL DEFAULT 0,
     collapsed INTEGER NOT NULL DEFAULT 0,
+    parent_label TEXT NOT NULL DEFAULT '',
     UNIQUE(project_id, path)
   )`,
   `CREATE TABLE IF NOT EXISTS node_notes (
@@ -66,6 +67,7 @@ export const NODE_COLUMN_MIGRATIONS: Array<{ name: string; definition: string }>
   { name: 'width', definition: 'REAL' },
   { name: 'height', definition: 'REAL' },
   { name: 'collapsed', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  { name: 'parent_label', definition: "TEXT NOT NULL DEFAULT ''" },
 ];
 
 export function nodeColumnMigrationStatements(existingColumns: Iterable<string>): string[] {

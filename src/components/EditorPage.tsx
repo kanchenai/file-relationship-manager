@@ -51,6 +51,7 @@ import {
   updateNodeName as persistNodeName,
   updateNodeNote,
   updateNodeParentId,
+  updateNodeParentLabel,
   updateNodePosition,
   updateNodeWidth,
 } from '../db/repositories';
@@ -62,6 +63,7 @@ import {
   toFlowEdge,
   toFlowNode,
   toHierarchyEdge,
+  parseHierarchyEdgeId,
   type FileFlowNode,
   type LinkFlowEdge,
 } from '../lib/flow';
@@ -82,6 +84,7 @@ import { SYNTHETIC_NODE_PATH_PREFIX } from '../lib/nodeKind';
 import { basename, extensionOf, isPathInside } from '../lib/paths';
 import { gridPositions } from '../lib/placement';
 import { computeRefreshPatches } from '../lib/refresh';
+import { defaultsToOwnership, getOwnershipCandidates } from '../lib/relationships';
 import { nodeMatchesQuery } from '../lib/search';
 import {
   getSnapResult,
@@ -90,6 +93,7 @@ import {
   type SnapRect,
 } from '../lib/snapping';
 import type {
+  EdgeRecord,
   NoteContent,
   NoteRecord,
   NodeRecord,
@@ -697,6 +701,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       (edge) =>
         edgePairKey(Number(edge.source), Number(edge.target)) === pairKey,
     );
+    const relationLabel = relations[0]?.data?.label ?? '';
     try {
       for (const edge of relations) await deleteEdge(db, Number(edge.id));
       if (relations.length > 0) {
@@ -711,7 +716,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
             : currentEdgeId,
         );
       }
-      await updateNodeParentId(db, child.data.record.id, parentId);
+      await updateNodeParentId(db, child.data.record.id, parentId, relationLabel);
       const parentWasCollapsed = parent.data.record.collapsed;
       if (parentWasCollapsed) await updateNodeCollapsed(db, parentId, false);
       const next = nodesRef.current.map((item) => {
@@ -719,7 +724,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           return {
             ...item,
             data: {
-              record: { ...item.data.record, parentId },
+              record: { ...item.data.record, parentId, parentLabel: relationLabel },
             },
           };
         }
@@ -748,7 +753,10 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     if (!child || child.data.record.parentId === null) return;
     const next = nodesRef.current.map((item) =>
       item.id === childId
-        ? { ...item, data: { record: { ...item.data.record, parentId: null } } }
+        ? {
+            ...item,
+            data: { record: { ...item.data.record, parentId: null, parentLabel: '' } },
+          }
         : item,
     );
     nodesRef.current = next;
@@ -759,9 +767,46 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
   }
 
+  function getHierarchyEdgeNodes(edgeId: string) {
+    const parsed = parseHierarchyEdgeId(edgeId);
+    if (!parsed) return null;
+    const parent = nodesRef.current.find(
+      (node) => node.data.record.id === parsed.parentId,
+    );
+    const child = nodesRef.current.find(
+      (node) => node.data.record.id === parsed.childId,
+    );
+    if (!parent || !child || child.data.record.parentId !== parsed.parentId) {
+      return null;
+    }
+    return { parent, child };
+  }
+
+  function shortNodeName(name: string): string {
+    return name.length > 16 ? `${name.slice(0, 15)}…` : name;
+  }
+
   function updateLabel(edgeId: string, label: string) {
     const db = dbRef.current;
     if (!db) return;
+    const hierarchy = getHierarchyEdgeNodes(edgeId);
+    if (hierarchy) {
+      const childId = hierarchy.child.data.record.id;
+      const next = nodesRef.current.map((node) =>
+        node.data.record.id === childId
+          ? {
+              ...node,
+              data: { record: { ...node.data.record, parentLabel: label } },
+            }
+          : node,
+      );
+      commitNodes(next);
+      void updateNodeParentLabel(db, childId, label).catch((error: unknown) => {
+        toast.push(`保存连线说明失败：${String(error)}`, 'error');
+      });
+      if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
+      return;
+    }
     const next = edgesRef.current.map((edge) =>
       edge.id === edgeId
         ? { ...edge, data: { label, kind: edge.data?.kind ?? 'relation' } }
@@ -955,6 +1000,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     );
     const createdNodes: NodeRecord[] = [];
     const parentChanges = new Map<number, number>();
+    const parentLabelChanges = new Map<number, string>();
     const relationIdsToRemove = new Set<string>();
     let blockedCount = 0;
 
@@ -990,22 +1036,41 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           blockedPaths.add(placed.path);
         }
         if (!isRoot && parentId !== null) {
-          if (existing.parentId !== parentId) {
-            if (wouldCreateCycle([...recordsById.values()], existing.id, parentId)) {
-              blockedPaths.add(placed.path);
-              blockedCount++;
-              continue;
-            }
-            recordsById.set(existing.id, { ...existing, parentId });
-            parentChanges.set(existing.id, parentId);
+          const changingParent = existing.parentId !== parentId;
+          if (
+            changingParent &&
+            wouldCreateCycle([...recordsById.values()], existing.id, parentId)
+          ) {
+            blockedPaths.add(placed.path);
+            blockedCount++;
+            continue;
           }
           const pairKey = edgePairKey(existing.id, parentId);
+          let relationLabel: string | null = null;
           for (const edge of edgesRef.current) {
             if (
               edgePairKey(Number(edge.source), Number(edge.target)) === pairKey
             ) {
               relationIdsToRemove.add(edge.id);
+              if (relationLabel === null) relationLabel = edge.data?.label ?? '';
             }
+          }
+          if (changingParent) {
+            const nextLabel = relationLabel ?? '';
+            recordsById.set(existing.id, {
+              ...existing,
+              parentId,
+              parentLabel: nextLabel,
+            });
+            parentChanges.set(existing.id, parentId);
+            parentLabelChanges.set(existing.id, nextLabel);
+          } else if (
+            relationLabel !== null &&
+            relationLabel !== '' &&
+            existing.parentLabel !== relationLabel
+          ) {
+            recordsById.set(existing.id, { ...existing, parentLabel: relationLabel });
+            parentLabelChanges.set(existing.id, relationLabel);
           }
         }
         continue;
@@ -1055,25 +1120,54 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       }
     }
 
-    if (createdNodes.length > 0 || parentChanges.size > 0) {
+    if (
+      createdNodes.length > 0 ||
+      parentChanges.size > 0 ||
+      parentLabelChanges.size > 0
+    ) {
       const next = nodesRef.current.map((node) => {
         const nextParentId = parentChanges.get(node.data.record.id);
-        if (nextParentId === undefined) return node;
+        const nextParentLabel = parentLabelChanges.get(node.data.record.id);
+        if (nextParentId === undefined && nextParentLabel === undefined) return node;
         return {
           ...node,
-          data: { record: { ...node.data.record, parentId: nextParentId } },
+          data: {
+            record: {
+              ...node.data.record,
+              ...(nextParentId === undefined ? {} : { parentId: nextParentId }),
+              ...(nextParentLabel === undefined ? {} : { parentLabel: nextParentLabel }),
+            },
+          },
         };
       });
       commitNodes([...next, ...createdNodes.map(toFlowNode)]);
     }
     for (const [nodeId, parentId] of parentChanges) {
       try {
-        await updateNodeParentId(db, nodeId, parentId);
+        await updateNodeParentId(
+          db,
+          nodeId,
+          parentId,
+          parentLabelChanges.get(nodeId) ?? '',
+        );
       } catch (error) {
         toast.push(`更新文件夹归属失败：${String(error)}`, 'error');
       }
     }
-    if (createdNodes.length > 0 || parentChanges.size > 0 || relationIdsToRemove.size > 0) {
+    for (const [nodeId, label] of parentLabelChanges) {
+      if (parentChanges.has(nodeId)) continue;
+      try {
+        await updateNodeParentLabel(db, nodeId, label);
+      } catch (error) {
+        toast.push(`更新从属连线说明失败：${String(error)}`, 'error');
+      }
+    }
+    if (
+      createdNodes.length > 0 ||
+      parentChanges.size > 0 ||
+      parentLabelChanges.size > 0 ||
+      relationIdsToRemove.size > 0
+    ) {
       void touchProject(db, currentProject.id, Date.now());
     }
     if (createdNodes.length > 0) toast.push(`已导入 ${createdNodes.length} 个节点`);
@@ -1222,6 +1316,43 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       return false;
     }
 
+    if (defaultsToOwnership(sourceNode.data.record, targetNode.data.record)) {
+      const parentId = sourceNode.data.record.id;
+      const childId = targetNode.data.record.id;
+      const parentWasCollapsed = sourceNode.data.record.collapsed;
+      try {
+        await updateNodeParentId(db, childId, parentId);
+      } catch (error) {
+        toast.push(`创建从属关系失败：${String(error)}`, 'error');
+        return false;
+      }
+      if (parentWasCollapsed) {
+        await updateNodeCollapsed(db, parentId, false).catch((error: unknown) => {
+          toast.push(`展开节点失败：${String(error)}`, 'error');
+        });
+      }
+      const next = nodesRef.current.map((node) => {
+        if (node.id === targetId) {
+          return {
+            ...node,
+            data: {
+              record: { ...node.data.record, parentId, parentLabel: '' },
+            },
+          };
+        }
+        if (node.id === sourceId && parentWasCollapsed) {
+          return {
+            ...node,
+            data: { record: { ...node.data.record, collapsed: false } },
+          };
+        }
+        return node;
+      });
+      commitNodes(next);
+      void touchProject(db, currentProject.id, Date.now());
+      return true;
+    }
+
     const targetToRight = targetNode.position.x >= sourceNode.position.x;
     const sourceHandle = sourceHandleId ?? (targetToRight ? 'right' : 'left');
     const targetHandle = targetHandleId ?? (targetToRight ? 'left' : 'right');
@@ -1242,6 +1373,157 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       toast.push(`创建连线失败：${String(error)}`, 'error');
       return false;
     }
+  }
+
+  async function convertRelationToOwnership(
+    edge: LinkFlowEdge,
+    parentId: number,
+    childId: number,
+  ) {
+    const db = dbRef.current;
+    if (!db || !edgesRef.current.some((item) => item.id === edge.id)) return;
+    const parent = nodesRef.current.find((node) => node.data.record.id === parentId);
+    const child = nodesRef.current.find((node) => node.data.record.id === childId);
+    if (!parent || !child) return;
+    if (!canNodeBeParent(parent.data.record) || child.data.record.parentId !== null) {
+      toast.push('这两个节点目前不能改为从属关系', 'error');
+      return;
+    }
+    const records = nodesRef.current.map((node) => node.data.record);
+    if (wouldCreateCycle(records, childId, parentId)) {
+      toast.push('不能创建循环的从属关系', 'error');
+      return;
+    }
+
+    const label = edge.data?.label ?? '';
+    const parentWasCollapsed = parent.data.record.collapsed;
+    try {
+      await updateNodeParentId(db, childId, parentId, label);
+      try {
+        await deleteEdge(db, Number(edge.id));
+      } catch (error) {
+        await updateNodeParentId(
+          db,
+          childId,
+          child.data.record.parentId,
+          child.data.record.parentLabel,
+        ).catch(() => undefined);
+        throw error;
+      }
+    } catch (error) {
+      toast.push(`改为从属关系失败：${String(error)}`, 'error');
+      return;
+    }
+    if (parentWasCollapsed) {
+      await updateNodeCollapsed(db, parentId, false).catch((error: unknown) => {
+        toast.push(`展开节点失败：${String(error)}`, 'error');
+      });
+    }
+
+    const nextEdges = edgesRef.current.filter((item) => item.id !== edge.id);
+    const nextNodes = nodesRef.current.map((node) => {
+      if (node.id === child.id) {
+        return {
+          ...node,
+          data: {
+            record: { ...node.data.record, parentId, parentLabel: label },
+          },
+        };
+      }
+      if (node.id === parent.id && parentWasCollapsed) {
+        return {
+          ...node,
+          data: { record: { ...node.data.record, collapsed: false } },
+        };
+      }
+      return node;
+    });
+    edgesRef.current = nextEdges;
+    setEdges(nextEdges);
+    commitNodes(nextNodes);
+    setEditingEdgeId((currentId) => (currentId === edge.id ? null : currentId));
+    if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
+  }
+
+  async function convertOwnershipToRelation(parentId: number, childId: number) {
+    const db = dbRef.current;
+    const currentProject = projectRef.current;
+    if (!db || !currentProject) return;
+    const parent = nodesRef.current.find((node) => node.data.record.id === parentId);
+    const child = nodesRef.current.find((node) => node.data.record.id === childId);
+    if (!parent || !child || child.data.record.parentId !== parentId) return;
+
+    const label = child.data.record.parentLabel;
+    const pairKey = edgePairKey(parentId, childId);
+    const existingEdge = edgesRef.current.find(
+      (edge) =>
+        edgePairKey(Number(edge.source), Number(edge.target)) === pairKey,
+    );
+    let createdEdge: EdgeRecord | null = null;
+    const nextLabel = label || existingEdge?.data?.label || '';
+
+    try {
+      if (!existingEdge) {
+        const childToRight = child.position.x >= parent.position.x;
+        createdEdge = await insertEdge(db, {
+          projectId: currentProject.id,
+          source: parentId,
+          target: childId,
+          sourceHandle: childToRight ? 'right' : 'left',
+          targetHandle: childToRight ? 'left' : 'right',
+          label: nextLabel,
+        });
+      } else if (nextLabel !== (existingEdge.data?.label ?? '')) {
+        await persistEdgeLabel(db, Number(existingEdge.id), nextLabel);
+      }
+      try {
+        await updateNodeParentId(db, childId, null);
+      } catch (error) {
+        if (createdEdge) {
+          await deleteEdge(db, Number(createdEdge.id)).catch(() => undefined);
+        } else if (existingEdge && nextLabel !== (existingEdge.data?.label ?? '')) {
+          await persistEdgeLabel(
+            db,
+            Number(existingEdge.id),
+            existingEdge.data?.label ?? '',
+          ).catch(() => undefined);
+        }
+        throw error;
+      }
+    } catch (error) {
+      toast.push(`改为关联关系失败：${String(error)}`, 'error');
+      return;
+    }
+
+    const nextNodes = nodesRef.current.map((node) =>
+      node.id === child.id
+        ? {
+            ...node,
+            data: { record: { ...node.data.record, parentId: null, parentLabel: '' } },
+          }
+        : node,
+    );
+    const nextEdges = createdEdge
+      ? [...edgesRef.current, toFlowEdge(createdEdge)]
+      : existingEdge
+        ? edgesRef.current.map((edge) =>
+            edge.id === existingEdge.id
+              ? {
+                  ...edge,
+                  data: { label: nextLabel, kind: edge.data?.kind ?? 'relation' },
+                }
+              : edge,
+          )
+        : edgesRef.current;
+    edgesRef.current = nextEdges;
+    setEdges(nextEdges);
+    commitNodes(nextNodes);
+    setEditingEdgeId((currentId) =>
+      currentId && parseHierarchyEdgeId(currentId)?.childId === childId
+        ? null
+        : currentId,
+    );
+    if (projectRef.current) void touchProject(db, currentProject.id, Date.now());
   }
 
   async function handleConnect(connection: Connection) {
@@ -1432,7 +1714,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         if (parentId === null || !deleteIds.has(parentId)) return node;
         return {
           ...node,
-          data: { record: { ...node.data.record, parentId: null } },
+          data: { record: { ...node.data.record, parentId: null, parentLabel: '' } },
         };
       });
     const nextEdges = edgesRef.current.filter(
@@ -1625,7 +1907,12 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   }
 
   function startEditingEdgeLabel(edgeId: string) {
-    if (!edgesRef.current.some((edge) => edge.id === edgeId)) return;
+    if (
+      !getHierarchyEdgeNodes(edgeId) &&
+      !edgesRef.current.some((edge) => edge.id === edgeId)
+    ) {
+      return;
+    }
     setRenamingNodeId(null);
     setEditingNodeId(null);
     setEditingEdgeId(edgeId);
@@ -1796,20 +2083,72 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       return items;
     }
     if (current.kind === 'edge') {
-      if (!edgesRef.current.some((edge) => edge.id === current.edgeId)) return [];
-      return [
+      const hierarchy = getHierarchyEdgeNodes(current.edgeId);
+      if (hierarchy) {
+        return [
+          {
+            label: '编辑连线说明',
+            icon: <Pencil size={15} />,
+            onSelect: () => startEditingEdgeLabel(current.edgeId),
+          },
+          {
+            label: '改为虚线（关联关系）',
+            icon: <Unlink size={15} />,
+            onSelect: () =>
+              void convertOwnershipToRelation(
+                hierarchy.parent.data.record.id,
+                hierarchy.child.data.record.id,
+              ),
+          },
+          {
+            label: '删除连线',
+            icon: <Trash2 size={15} />,
+            danger: true,
+            onSelect: () => clearParent(hierarchy.child.id),
+          },
+        ];
+      }
+      const edge = edgesRef.current.find((item) => item.id === current.edgeId);
+      if (!edge) return [];
+      const items: ContextMenuItem[] = [
         {
           label: '编辑连线说明',
           icon: <Pencil size={15} />,
           onSelect: () => startEditingEdgeLabel(current.edgeId),
         },
-        {
-          label: '删除连线',
-          icon: <Trash2 size={15} />,
-          danger: true,
-          onSelect: () => removeEdge(current.edgeId),
-        },
       ];
+      const first = nodesRef.current.find((node) => node.id === edge.source);
+      const second = nodesRef.current.find((node) => node.id === edge.target);
+      if (first && second) {
+        const records = nodesRef.current.map((node) => node.data.record);
+        for (const candidate of getOwnershipCandidates(
+          first.data.record,
+          second.data.record,
+          records,
+        )) {
+          const parent = nodesRef.current.find(
+            (node) => node.data.record.id === candidate.parentId,
+          );
+          if (!parent) continue;
+          items.push({
+            label: `改为实线（${shortNodeName(parent.data.record.name)} 为父节点）`,
+            icon: <Link2 size={15} />,
+            onSelect: () =>
+              void convertRelationToOwnership(
+                edge,
+                candidate.parentId,
+                candidate.childId,
+              ),
+          });
+        }
+      }
+      items.push({
+        label: '删除连线',
+        icon: <Trash2 size={15} />,
+        danger: true,
+        onSelect: () => removeEdge(current.edgeId),
+      });
+      return items;
     }
     return [
       {
@@ -1909,7 +2248,12 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       setMenu({ kind: 'node', nodeId, x: clientX, y: clientY });
     },
     openEdgeMenu: (edgeId, clientX, clientY) => {
-      if (!edgesRef.current.some((edge) => edge.id === edgeId)) return;
+      if (
+        !getHierarchyEdgeNodes(edgeId) &&
+        !edgesRef.current.some((edge) => edge.id === edgeId)
+      ) {
+        return;
+      }
       setConnectionMenu(null);
       setMenu({ kind: 'edge', edgeId, x: clientX, y: clientY });
     },

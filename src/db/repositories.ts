@@ -27,6 +27,7 @@ interface NodeRow {
   path: string;
   origin: string;
   parentId: number | null;
+  parentLabel: string;
   name: string;
   extension: string;
   size: number | null;
@@ -78,6 +79,7 @@ function mapNode(row: NodeRow): NodeRecord {
     path: row.path,
     origin: row.origin === 'external' ? 'external' : 'project',
     parentId: row.parentId === null || row.parentId === undefined ? null : Number(row.parentId),
+    parentLabel: row.parentLabel ?? '',
     name: row.name,
     extension: row.extension,
     size: row.size === null ? null : Number(row.size),
@@ -235,7 +237,7 @@ export interface NewNodeInput {
 }
 
 const NODE_COLUMNS = `id, project_id AS projectId, node_type AS nodeType, path, origin,
-  parent_id AS parentId, name, extension, size, mtime, x, y, width, height,
+  parent_id AS parentId, parent_label AS parentLabel, name, extension, size, mtime, x, y, width, height,
   description, missing, collapsed`;
 
 export async function getNode(db: SqlDb, id: number): Promise<NodeRecord | null> {
@@ -318,8 +320,21 @@ export async function updateNodeParentId(
   db: SqlDb,
   id: number,
   parentId: number | null,
+  parentLabel = '',
 ): Promise<void> {
-  await db.execute('UPDATE nodes SET parent_id = $1 WHERE id = $2', [parentId, id]);
+  await db.execute('UPDATE nodes SET parent_id = $1, parent_label = $2 WHERE id = $3', [
+    parentId,
+    parentId === null ? '' : parentLabel,
+    id,
+  ]);
+}
+
+export async function updateNodeParentLabel(
+  db: SqlDb,
+  id: number,
+  parentLabel: string,
+): Promise<void> {
+  await db.execute('UPDATE nodes SET parent_label = $1 WHERE id = $2', [parentLabel, id]);
 }
 
 export async function updateNodeCollapsed(
@@ -342,7 +357,10 @@ export async function deleteNode(db: SqlDb, id: number): Promise<void> {
   // Older databases may not have the FK constraint on parent_id, and SQLite's
   // foreign_keys pragma is per-connection, so clean both explicitly.
   await db.execute('DELETE FROM node_notes WHERE node_id = $1', [id]);
-  await db.execute('UPDATE nodes SET parent_id = NULL WHERE parent_id = $1', [id]);
+  await db.execute(
+    "UPDATE nodes SET parent_id = NULL, parent_label = '' WHERE parent_id = $1",
+    [id],
+  );
   await db.execute(
     'DELETE FROM edges WHERE source_node_id = $1 OR target_node_id = $2',
     [id, id],

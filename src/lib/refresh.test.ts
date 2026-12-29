@@ -7,6 +7,7 @@ function node(partial: Partial<NodeRecord> & Pick<NodeRecord, 'id' | 'path' | 'o
     projectId: 1,
     nodeType: 'file',
     parentId: null,
+    parentLabel: '',
     name: partial.path.split('/').pop() ?? partial.path,
     extension: '',
     size: null,
