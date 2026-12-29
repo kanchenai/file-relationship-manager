@@ -1,6 +1,7 @@
 import { Handle, Position, useReactFlow, type NodeProps } from '@xyflow/react';
 import { Image as ImageIcon, Maximize2 } from 'lucide-react';
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useAutoFocusInput } from '../hooks/useAutoFocusInput';
 import { useImageDataUrl } from '../hooks/useImageDataUrl';
 import type { FileFlowNode } from '../lib/flow';
 import { isImageExtension } from '../lib/fileKind';
@@ -41,14 +42,7 @@ export function FileNode({ id, data, selected }: NodeProps<FileFlowNode>) {
     if (editingName) setNameDraft(record.name);
   }, [editingName, record.name]);
 
-  useEffect(() => {
-    if (!editingName) return;
-    const frame = window.requestAnimationFrame(() => {
-      nameInputRef.current?.focus();
-      nameInputRef.current?.select();
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [editingName]);
+  useAutoFocusInput(nameInputRef, editingName);
 
   // Thumbnails are only decoded once the node nears the viewport.
   useEffect(() => {

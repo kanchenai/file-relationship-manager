@@ -1,6 +1,7 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import { Box, ChevronDown, ChevronRight } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { useAutoFocusInput } from '../hooks/useAutoFocusInput';
 import type { FileFlowNode } from '../lib/flow';
 import { nodeMatchesQuery } from '../lib/search';
 import { useBoard } from './BoardContext';
@@ -28,14 +29,7 @@ export function TextNode({ id, data, selected }: NodeProps<FileFlowNode>) {
     if (editingName) setNameDraft(record.name);
   }, [editingName, record.name]);
 
-  useEffect(() => {
-    if (!editingName) return;
-    const frame = window.requestAnimationFrame(() => {
-      nameInputRef.current?.focus();
-      nameInputRef.current?.select();
-    });
-    return () => window.cancelAnimationFrame(frame);
-  }, [editingName]);
+  useAutoFocusInput(nameInputRef, editingName);
 
   useEffect(() => {
     if (editingDescription) setDescriptionDraft(record.description);

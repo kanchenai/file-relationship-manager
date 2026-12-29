@@ -59,9 +59,9 @@ export function toHierarchyEdge(parent: FileFlowNode, child: FileFlowNode): Link
     type: 'link',
     className: 'hierarchy-edge',
     data: { label: child.data.record.parentLabel, kind: 'hierarchy' },
-    selectable: false,
-    deletable: false,
-    focusable: false,
+    selectable: true,
+    deletable: true,
+    focusable: true,
   };
 }
 

@@ -218,6 +218,9 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
   const [editingEdgeId, setEditingEdgeId] = useState<string | null>(null);
   const [renamingNodeId, setRenamingNodeId] = useState<string | null>(null);
+  const [selectedHierarchyEdgeIds, setSelectedHierarchyEdgeIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [connectionMenu, setConnectionMenu] = useState<ConnectionDraftState | null>(null);
   const [nodePicker, setNodePicker] = useState<ConnectionDraftState | null>(null);
@@ -279,10 +282,24 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       const parent = nodeById.get(record.parentId);
       if (!parent || !canNodeBeParent(parent.data.record)) continue;
       if (hiddenNodeIds.has(parent.data.record.id)) continue;
-      result.push(toHierarchyEdge(parent, node));
+      const edge = toHierarchyEdge(parent, node);
+      if (selectedHierarchyEdgeIds.has(edge.id)) edge.selected = true;
+      result.push(edge);
     }
     return result;
-  }, [nodes, nodeById, hiddenNodeIds]);
+  }, [nodes, nodeById, hiddenNodeIds, selectedHierarchyEdgeIds]);
+
+  useEffect(() => {
+    const validIds = new Set(hierarchyEdges.map((edge) => edge.id));
+    setSelectedHierarchyEdgeIds((previous) => {
+      if (previous.size === 0) return previous;
+      const next = new Set<string>();
+      for (const edgeId of previous) {
+        if (validIds.has(edgeId)) next.add(edgeId);
+      }
+      return next.size === previous.size ? previous : next;
+    });
+  }, [hierarchyEdges]);
 
   const displayNodes = useMemo(
     () => nodes.filter((node) => !hiddenNodeIds.has(node.data.record.id)),
@@ -1810,7 +1827,12 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       return false;
     }
 
-    const ordinaryEdges = selectedEdges.filter((edge) => edge.data?.kind !== 'hierarchy');
+    const hierarchyEdgesSelected = selectedEdges.filter(
+      (edge) => parseHierarchyEdgeId(edge.id) !== null,
+    );
+    const ordinaryEdges = selectedEdges.filter(
+      (edge) => parseHierarchyEdgeId(edge.id) === null,
+    );
     if (selectedNodes.length > 0) {
       const choice = await requestRemoveChoice(selectedNodes);
       if (choice === 'cancel') return false;
@@ -1818,6 +1840,10 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       for (const edge of ordinaryEdges) await deleteEdgeNow(edge.id);
     } else if (ordinaryEdges.length > 0) {
       for (const edge of ordinaryEdges) await deleteEdgeNow(edge.id);
+    }
+    for (const edge of hierarchyEdgesSelected) {
+      const hierarchy = getHierarchyEdgeNodes(edge.id);
+      if (hierarchy) clearParent(hierarchy.child.id);
     }
     return false;
   }
@@ -2394,6 +2420,19 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
               snapGuides={snapGuides}
               onNodesChange={handleNodesChange}
               onEdgesChange={(changes) => {
+                const hierarchySelectionChanges = changes
+                  .getByType('select')
+                  .filter((change) => parseHierarchyEdgeId(change.id) !== null);
+                if (hierarchySelectionChanges.length > 0) {
+                  setSelectedHierarchyEdgeIds((previous) => {
+                    const next = new Set(previous);
+                    for (const change of hierarchySelectionChanges) {
+                      if (change.selected) next.add(change.id);
+                      else next.delete(change.id);
+                    }
+                    return next;
+                  });
+                }
                 setEdges((previous) => {
                   const next = changes.applyTo(previous);
                   edgesRef.current = next;
