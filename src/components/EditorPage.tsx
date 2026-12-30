@@ -3014,12 +3014,12 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
             onSelect: () => void createManualNode(current.position),
           },
           {
-            label: '文本节点…',
+            label: '文本节点',
             icon: <FileText size={15} />,
             onSelect: () => openTextNodeDialog(current.position),
           },
           {
-            label: '文件节点…',
+            label: '文件节点',
             icon: <FileSearch size={15} />,
             onSelect: () => openAddDialog('project', current.position),
           },
