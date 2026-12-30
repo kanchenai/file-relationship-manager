@@ -100,7 +100,7 @@ import {
   PARENT_NODE_HEIGHT_ESTIMATE,
   TEXT_CONTENT_NODE_HEIGHT_ESTIMATE,
 } from '../lib/layout';
-import { SYNTHETIC_NODE_PATH_PREFIX } from '../lib/nodeKind';
+import { isFileLikeNode, SYNTHETIC_NODE_PATH_PREFIX } from '../lib/nodeKind';
 import { computeNotePositions, NOTE_HEIGHT_ESTIMATE } from '../lib/noteLayout';
 import { noteEdgePairKey } from '../lib/noteEdges';
 import { basename, extensionOf, isPathInside } from '../lib/paths';
@@ -291,7 +291,6 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const [selectedNoteIds, setSelectedNoteIds] = useState<Set<number>>(() => new Set());
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [connectionMenu, setConnectionMenu] = useState<ConnectionDraftState | null>(null);
-  const [nodePicker, setNodePicker] = useState<ConnectionDraftState | null>(null);
   const [parentPickerNodeId, setParentPickerNodeId] = useState<string | null>(null);
   const [childPickerParentId, setChildPickerParentId] = useState<string | null>(null);
   const [noteOwnerPickerNoteId, setNoteOwnerPickerNoteId] = useState<number | null>(null);
@@ -321,30 +320,6 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     () => new Map(nodes.map((node) => [node.data.record.id, node])),
     [nodes],
   );
-  const pickableNodes = useMemo(() => {
-    if (!nodePicker) return [];
-    const sourceId = nodePicker.sourceId;
-    const sourceRecord = nodeById.get(Number(sourceId))?.data.record;
-    return nodes.filter(
-      (node) => {
-        if (node.id === sourceId) return false;
-        const record = node.data.record;
-        if (hiddenNodeIds.has(record.id)) return false;
-        if (
-          sourceRecord &&
-          (record.parentId === sourceRecord.id || sourceRecord.parentId === record.id)
-        ) {
-          return false;
-        }
-        return !edges.some(
-          (edge) =>
-            edgePairKey(Number(edge.source), Number(edge.target)) ===
-            edgePairKey(Number(node.id), Number(sourceId)),
-        );
-      },
-    );
-  }, [nodePicker, nodes, edges, nodeById, hiddenNodeIds]);
-
   const hierarchyEdges = useMemo(() => {
     const result: LinkFlowEdge[] = [];
     for (const node of nodes) {
@@ -1367,8 +1342,18 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   function openStandaloneNoteEditor(point: XYPosition) {
     setMenu(null);
     setConnectionMenu(null);
-    setNodePicker(null);
     setNoteDialog({ nodeId: null, noteId: null, anchor: point });
+  }
+
+  function openConnectionNoteEditor(draft: ConnectionDraftState) {
+    setMenu(null);
+    setConnectionMenu(null);
+    if (!nodesRef.current.some((item) => item.id === draft.sourceId)) return;
+    setNoteDialog({
+      nodeId: draft.sourceId,
+      noteId: null,
+      anchor: draft.flowPosition,
+    });
   }
 
   function noteHasRelationToNode(noteId: number, nodeId: number): boolean {
@@ -1563,7 +1548,13 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         const currentProject = projectRef.current;
         if (!currentProject) throw new Error('说明编辑窗口已失效');
         const nodeId = noteDialog.nodeId === null ? null : Number(noteDialog.nodeId);
-        if (nodeId === null && !noteDialog.anchor) {
+        const position = noteDialog.anchor
+          ? {
+              x: noteDialog.anchor.x - FILE_NODE_WIDTH / 2,
+              y: noteDialog.anchor.y - NOTE_HEIGHT_ESTIMATE / 2,
+            }
+          : null;
+        if (nodeId === null && !position) {
           throw new Error('说明创建位置已失效');
         }
         const created = await insertNodeNote(db, {
@@ -1572,14 +1563,8 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           title,
           content,
           now,
-          x:
-            nodeId === null && noteDialog.anchor
-              ? noteDialog.anchor.x - FILE_NODE_WIDTH / 2
-              : null,
-          y:
-            nodeId === null && noteDialog.anchor
-              ? noteDialog.anchor.y - NOTE_HEIGHT_ESTIMATE / 2
-              : null,
+          x: position?.x ?? null,
+          y: position?.y ?? null,
         });
         commitNotes([...notesRef.current, created]);
       }
@@ -2009,7 +1994,6 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   function openTextNodeDialog(anchor: XYPosition, connection: ConnectionDraftState | null = null) {
     setMenu(null);
     setConnectionMenu(null);
-    setNodePicker(null);
     setTextNodeDialog({ anchor, connection });
   }
 
@@ -2039,12 +2023,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       setEditingEdgeId(null);
       setRenamingNodeId(null);
       if (dialog.connection) {
-        await addEdgeToCanvas(
-          dialog.connection.sourceId,
-          String(record.id),
-          dialog.connection.sourceHandleId,
-          null,
-        );
+        await assignParent(String(record.id), Number(dialog.connection.sourceId));
       }
       void touchProject(db, currentProject.id, Date.now());
     } catch (error) {
@@ -2607,6 +2586,21 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     if (!point) return;
     const flowPosition = screenToFlowPosition({ x: point.x, y: point.y });
     setMenu(null);
+    const sourceRecord = nodesRef.current.find(
+      (node) => node.id === fromNode.id,
+    )?.data.record;
+    if (!sourceRecord) return;
+    if (!canNodeBeParent(sourceRecord) && isFileLikeNode(sourceRecord)) {
+      openConnectionNoteEditor({
+        x: point.x,
+        y: point.y,
+        flowPosition,
+        sourceId: fromNode.id,
+        sourceHandleId: state.fromHandle.id ?? null,
+      });
+      return;
+    }
+    if (!canNodeBeParent(sourceRecord)) return;
     setConnectionMenu({
       x: point.x,
       y: point.y,
@@ -2637,7 +2631,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       setEditingNodeId(null);
       setEditingEdgeId(null);
       setRenamingNodeId(String(record.id));
-      await addEdgeToCanvas(draft.sourceId, String(record.id), draft.sourceHandleId, null);
+      await assignParent(String(record.id), Number(draft.sourceId));
       void touchProject(db, currentProject.id, Date.now());
     } catch (error) {
       toast.push(`新建普通节点失败：${String(error)}`, 'error');
@@ -2671,20 +2665,9 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     const statByPath = new Map(stats.map((stat) => [stat.path, stat]));
     const created = await addFileNodes([selected], draft.flowPosition, statByPath);
     if (created[0]) {
-      await addEdgeToCanvas(
-        draft.sourceId,
-        String(created[0].id),
-        draft.sourceHandleId,
-        null,
-      );
+      await assignParent(String(created[0].id), Number(draft.sourceId));
     }
     await refresh(false);
-  }
-
-  function openNodePicker(draft: ConnectionDraftState) {
-    setConnectionMenu(null);
-    setMenu(null);
-    setNodePicker(draft);
   }
 
   // ------------------------------------------------------------- deleting
@@ -2865,7 +2848,6 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       noteOwnerPickerNoteId !== null ||
       parentPickerNodeId ||
       childPickerParentId ||
-      nodePicker ||
       addDialog ||
       textNodeDialog ||
       lightbox ||
@@ -3446,26 +3428,28 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   }
 
   function buildConnectionMenuItems(draft: ConnectionDraftState): ContextMenuItem[] {
+    const source = nodeById.get(Number(draft.sourceId))?.data.record;
+    if (!source || !canNodeBeParent(source)) return [];
     return [
       {
-        label: '新建普通节点',
+        label: '普通节点',
         icon: <Box size={15} />,
         onSelect: () => void createNodeFromConnection(draft),
       },
       {
-        label: '新建文本节点…',
-        icon: <FileText size={15} />,
-        onSelect: () => openTextNodeDialog(draft.flowPosition, draft),
-      },
-      {
-        label: '新建文件节点…',
+        label: '文件节点…',
         icon: <Plus size={15} />,
         onSelect: () => void createFileFromConnection(draft),
       },
       {
-        label: '连接到已有节点…',
-        icon: <Link2 size={15} />,
-        onSelect: () => openNodePicker(draft),
+        label: '文本节点…',
+        icon: <FileText size={15} />,
+        onSelect: () => openTextNodeDialog(draft.flowPosition, draft),
+      },
+      {
+        label: '说明节点…',
+        icon: <StickyNote size={15} />,
+        onSelect: () => openConnectionNoteEditor(draft),
       },
     ];
   }
@@ -3782,18 +3766,6 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
             y={connectionMenu.y}
             items={buildConnectionMenuItems(connectionMenu)}
             onClose={() => setConnectionMenu(null)}
-          />
-        )}
-
-        {nodePicker && (
-          <NodePickerDialog
-            nodes={pickableNodes}
-            onPick={(nodeId) => {
-              const draft = nodePicker;
-              setNodePicker(null);
-              if (draft) void addEdgeToCanvas(draft.sourceId, nodeId, draft.sourceHandleId, null);
-            }}
-            onClose={() => setNodePicker(null)}
           />
         )}
 

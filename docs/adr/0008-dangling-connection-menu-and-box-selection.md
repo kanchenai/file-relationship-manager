@@ -3,6 +3,7 @@
 状态：已接受
 
 > 菜单项「新建父节点」后改为「新建节点」；节点说明外置见 [0010](./0010-description-outside-node-box.md)。
+> 连线空白释放菜单的选项与实线规则后由 [0020](./0020-dangling-connection-solid.md) 调整。
 
 ## 背景
 
