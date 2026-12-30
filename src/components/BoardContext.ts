@@ -4,11 +4,15 @@ export interface BoardActions {
   /** Current search query, used to highlight matching nodes. */
   query: string;
   editingNodeId: string | null;
+  editingContentNodeId: string | null;
   editingEdgeId: string | null;
   renamingNodeId: string | null;
   startEditingDescription(nodeId: string): void;
   stopEditingDescription(): void;
   updateDescription(nodeId: string, description: string): void;
+  startEditingContent(nodeId: string): void;
+  stopEditingContent(): void;
+  updateContent(nodeId: string, content: string): void;
   startRenamingNode(nodeId: string): void;
   stopRenamingNode(): void;
   updateNodeName(nodeId: string, name: string): void;

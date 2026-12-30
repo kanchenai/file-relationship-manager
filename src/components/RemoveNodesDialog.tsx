@@ -43,7 +43,7 @@ export function RemoveNodesDialog({
               : `选中的 ${selectedCount} 个节点中，有 ${nodesWithDescendants} 个拥有后代节点。`}
             {' '}共有 {descendantCount} 个后代节点。
           </p>
-          <p>是否连同这些后代节点及其详细说明节点、关系连线一起移除？</p>
+          <p>是否连同这些后代节点及其说明节点、关系连线一起移除？</p>
           <p className="remove-nodes-note">
             “否”只会移除明确选中的节点；画布操作不会修改或删除硬盘上的实际文件。
           </p>

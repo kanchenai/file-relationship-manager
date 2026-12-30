@@ -20,6 +20,7 @@ function node(
     width: null,
     height: null,
     description: '',
+    content: '',
     missing: false,
     collapsed: false,
     ...partial,
@@ -62,7 +63,7 @@ describe('defaultsToOwnership', () => {
 });
 
 describe('getOwnershipCandidates', () => {
-  it('offers only the ordinary parent for a free file', () => {
+  it('offers the ordinary parent for a free or already-parented file', () => {
     const ordinary = node({ id: 1, nodeType: 'parent', parentId: null });
     const file = node({ id: 2, nodeType: 'file', parentId: null });
     expect(getOwnershipCandidates(file, ordinary, [ordinary, file])).toEqual([
@@ -71,7 +72,7 @@ describe('getOwnershipCandidates', () => {
     const parentedFile = node({ id: 2, nodeType: 'file', parentId: 4 });
     expect(
       getOwnershipCandidates(parentedFile, ordinary, [ordinary, parentedFile]),
-    ).toEqual([]);
+    ).toEqual([{ parentId: 1, childId: 2 }]);
   });
 
   it('offers both directions between two unowned ordinary nodes', () => {
@@ -96,11 +97,12 @@ describe('getOwnershipCandidates', () => {
     ).toEqual([{ parentId: 1, childId: 2 }]);
   });
 
-  it('does not offer a direction whose child already has a parent or a cycle', () => {
+  it('offers reparenting directions but not cycles or existing direct ownership', () => {
     const parented = node({ id: 1, nodeType: 'parent', parentId: 9 });
     const free = node({ id: 2, nodeType: 'parent', parentId: null });
     expect(getOwnershipCandidates(parented, free, [parented, free])).toEqual([
       { parentId: 1, childId: 2 },
+      { parentId: 2, childId: 1 },
     ]);
 
     const ancestor = node({ id: 1, nodeType: 'parent', parentId: null });

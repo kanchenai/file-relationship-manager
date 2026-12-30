@@ -936,6 +936,46 @@ body.is-dragging-file * {
   border-radius: 999px;
 }
 
+.canvas-legend {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 16;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 11px;
+  border: 1px solid #263c5c;
+  border-radius: 9px;
+  background: rgba(10, 18, 33, 0.86);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  color: #c7d5ea;
+  font-size: 11px;
+  pointer-events: none;
+  backdrop-filter: blur(2px);
+}
+
+.canvas-legend.is-preview-open {
+  right: 380px;
+}
+
+.canvas-legend-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.canvas-legend-line {
+  width: 28px;
+  flex-shrink: 0;
+  border-top: 2px solid #8fb3d9;
+}
+
+.canvas-legend-line.dashed {
+  border-top: 1.6px dashed #5f7896;
+}
+
 .snap-guide {
   position: absolute;
   pointer-events: none;

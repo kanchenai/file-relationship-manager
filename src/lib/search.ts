@@ -10,15 +10,16 @@ export function textMatchesQuery(text: string, query: string): boolean {
   return text.toLowerCase().includes(normalized);
 }
 
-/** A node matches when its file name or description contains the query. */
+/** A node matches when its name, short description, or text content contains the query. */
 export function nodeMatchesQuery(
-  node: Pick<NodeRecord, 'name' | 'description'>,
+  node: Pick<NodeRecord, 'name' | 'description' | 'content'>,
   query: string,
 ): boolean {
   const normalized = normalizeQuery(query);
   if (!normalized) return false;
   return (
     node.name.toLowerCase().includes(normalized) ||
-    node.description.toLowerCase().includes(normalized)
+    node.description.toLowerCase().includes(normalized) ||
+    node.content.toLowerCase().includes(normalized)
   );
 }

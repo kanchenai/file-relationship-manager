@@ -32,6 +32,7 @@ function node(
     width: null,
     height: null,
     description: '',
+    content: '',
     missing: false,
     collapsed: false,
     ...partial,

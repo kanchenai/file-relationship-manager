@@ -196,7 +196,7 @@ describe('node repositories', () => {
     });
   });
 
-  it('stores file-like text nodes with their content', async () => {
+  it('stores file-like text nodes with separate content and description', async () => {
     const { db, project } = await setup();
     const textNode = await insertNode(db, {
       projectId: project.id,
@@ -208,7 +208,8 @@ describe('node repositories', () => {
       extension: '',
       size: null,
       mtime: null,
-      description: '文本节点的实际内容',
+      description: '短说明',
+      content: '文本节点的实际内容',
       x: 15,
       y: 25,
     });
@@ -216,11 +217,13 @@ describe('node repositories', () => {
       nodeType: 'file',
       isText: true,
       name: '标题',
-      description: '文本节点的实际内容',
+      description: '短说明',
+      content: '文本节点的实际内容',
     });
     expect((await listNodes(db, project.id))[0]).toMatchObject({
       isText: true,
-      description: '文本节点的实际内容',
+      description: '短说明',
+      content: '文本节点的实际内容',
     });
   });
 
@@ -337,6 +340,7 @@ describe('schema migrations', () => {
         'collapsed',
         'parent_label',
         'is_text',
+        'content',
       ]),
     );
   });
@@ -469,7 +473,7 @@ describe('node note repositories', () => {
     const textNote = await insertNodeNote(db, {
       projectId: project.id,
       nodeId: node.id,
-      title: '详细说明',
+      title: '设计说明',
       content: { version: 1, kind: 'text', text: '第一段\n第二段' },
       now: 1,
     });
@@ -492,7 +496,7 @@ describe('node note repositories', () => {
     expect(stepsNote.sortOrder).toBe(1);
 
     const notes = await listNotes(db, project.id);
-    expect(notes.map((note) => note.title)).toEqual(['详细说明', '操作步骤']);
+    expect(notes.map((note) => note.title)).toEqual(['设计说明', '操作步骤']);
     expect(notes[1].content).toEqual({
       version: 1,
       kind: 'steps',

@@ -4,9 +4,9 @@ import type { NoteFlowNode } from '../lib/flow';
 import { useBoard } from './BoardContext';
 
 /**
- * A detailed note node rendered as its own draggable canvas object. It is a
+ * A note node rendered as its own draggable canvas object. It is a
  * special node rather than a file or ordinary node, and uses handles so it can
- * be linked to ordinary nodes and other detailed note nodes. Ownership is
+ * be linked to ordinary nodes and other note nodes. Ownership is
  * shown by a generated solid edge to the owner node.
  */
 export function NoteNode({ data }: NodeProps<NoteFlowNode>) {
@@ -26,13 +26,13 @@ export function NoteNode({ data }: NodeProps<NoteFlowNode>) {
       <Handle id="left" type="source" position={Position.Left} className="node-handle" />
       <Handle id="right" type="source" position={Position.Right} className="node-handle" />
       <div className="note-card-head">
-        <span className="note-card-label">详细说明节点</span>
+        <span className="note-card-label">说明节点</span>
         {note.title && <span className="note-card-title">{note.title}</span>}
         <span className="note-card-actions">
           <button
             type="button"
             className="icon-btn tiny nodrag"
-            title="编辑详细说明节点"
+            title="编辑说明节点"
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.stopPropagation();
@@ -45,7 +45,7 @@ export function NoteNode({ data }: NodeProps<NoteFlowNode>) {
           <button
             type="button"
             className="icon-btn tiny danger nodrag"
-            title="删除详细说明节点"
+            title="删除说明节点"
             onPointerDown={(event) => event.stopPropagation()}
             onClick={(event) => {
               event.stopPropagation();

@@ -8,16 +8,19 @@ import { useBoard } from './BoardContext';
 
 /**
  * A content-bearing text node. It is file-like: it can be a child of an
- * ordinary node, but cannot own children. Its name is the title and its
- * description field is displayed as the content.
+ * ordinary node, but cannot own children. Its name is the title, `content` is
+ * displayed inside the card, and `description` stays below the card like the
+ * short description of every other node.
  */
 export function TextContentNode({ id, data, selected }: NodeProps<FileFlowNode>) {
   const board = useBoard();
   const record = data.record;
   const editingName = board.renamingNodeId === id;
-  const editingContent = board.editingNodeId === id;
+  const editingDescription = board.editingNodeId === id;
+  const editingContent = board.editingContentNodeId === id;
   const [nameDraft, setNameDraft] = useState(record.name);
-  const [contentDraft, setContentDraft] = useState(record.description);
+  const [contentDraft, setContentDraft] = useState(record.content);
+  const [descriptionDraft, setDescriptionDraft] = useState(record.description);
   const nameInputRef = useRef<HTMLInputElement>(null);
   const matched = nodeMatchesQuery(record, board.query);
 
@@ -26,8 +29,12 @@ export function TextContentNode({ id, data, selected }: NodeProps<FileFlowNode>)
   }, [editingName, record.name]);
 
   useEffect(() => {
-    if (editingContent) setContentDraft(record.description);
-  }, [editingContent, record.description]);
+    if (editingContent) setContentDraft(record.content);
+  }, [editingContent, record.content]);
+
+  useEffect(() => {
+    if (editingDescription) setDescriptionDraft(record.description);
+  }, [editingDescription, record.description]);
 
   useAutoFocusInput(nameInputRef, editingName);
 
@@ -41,11 +48,19 @@ export function TextContentNode({ id, data, selected }: NodeProps<FileFlowNode>)
     board.stopRenamingNode();
   };
   const commitContent = () => {
-    board.updateDescription(id, contentDraft);
-    board.stopEditingDescription();
+    board.updateContent(id, contentDraft);
+    board.stopEditingContent();
   };
   const cancelContent = () => {
-    setContentDraft(record.description);
+    setContentDraft(record.content);
+    board.stopEditingContent();
+  };
+  const commitDescription = () => {
+    board.updateDescription(id, descriptionDraft);
+    board.stopEditingDescription();
+  };
+  const cancelDescription = () => {
+    setDescriptionDraft(record.description);
     board.stopEditingDescription();
   };
 
@@ -105,7 +120,7 @@ export function TextContentNode({ id, data, selected }: NodeProps<FileFlowNode>)
             title={editingContent ? undefined : '双击编辑内容'}
             onDoubleClick={(event) => {
               event.stopPropagation();
-              if (!editingContent) board.startEditingDescription(id);
+              if (!editingContent) board.startEditingContent(id);
             }}
           >
             {editingContent ? (
@@ -130,13 +145,51 @@ export function TextContentNode({ id, data, selected }: NodeProps<FileFlowNode>)
                   }
                 }}
               />
-            ) : record.description ? (
-              record.description
+            ) : record.content ? (
+              record.content
             ) : (
               <span className="description-placeholder">双击编辑内容……</span>
             )}
           </div>
         </div>
+      </div>
+
+      <div
+        className={`file-node-description nodrag nowheel nokey ${
+          editingDescription ? 'is-editing' : ''
+        }`}
+        onDoubleClick={(event) => {
+          event.stopPropagation();
+          board.startEditingDescription(id);
+        }}
+      >
+        {editingDescription ? (
+          <textarea
+            autoFocus
+            className="nodrag nowheel nokey"
+            rows={3}
+            value={descriptionDraft}
+            placeholder="写点说明……"
+            onChange={(event) => setDescriptionDraft(event.target.value)}
+            onBlur={commitDescription}
+            onClick={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+              if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault();
+                commitDescription();
+              } else if (event.key === 'Escape') {
+                event.preventDefault();
+                cancelDescription();
+              }
+            }}
+          />
+        ) : record.description ? (
+          record.description
+        ) : (
+          <span className="description-placeholder">双击添加说明……</span>
+        )}
       </div>
     </div>
   );

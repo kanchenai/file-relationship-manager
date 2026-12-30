@@ -24,7 +24,7 @@ interface TextFilePreview {
 /**
  * Right-side inspector for the selected node. Disk files preview their content,
  * content text nodes show their title/content, and ordinary nodes show a
- * compact summary; all expose detailed note nodes.
+ * compact summary; all expose note nodes.
  */
 export function NodePreviewPanel({
   node,
@@ -156,26 +156,24 @@ export function NodePreviewPanel({
       </section>
 
       <section className="node-preview-details" aria-label="说明">
-        {!isTextContent && (
-          <div className="node-preview-block">
-            <div className="node-preview-block-head">
-              <h3>说明</h3>
-              <span className="node-preview-hint">双击编辑</span>
-            </div>
-            <PreviewShortDescription node={node} />
+        <div className="node-preview-block">
+          <div className="node-preview-block-head">
+            <h3>说明</h3>
+            <span className="node-preview-hint">双击编辑</span>
           </div>
-        )}
+          <PreviewShortDescription node={node} />
+        </div>
 
         <div className="node-preview-block">
           <div className="node-preview-block-head">
-            <h3>详细说明</h3>
+            <h3>说明节点</h3>
             <button
               type="button"
               className="node-preview-add-note"
               onClick={() => board.openNoteEditor(node.id)}
             >
               <Plus size={13} />
-              新增详细说明节点
+              新增说明节点
             </button>
           </div>
           <div className="node-preview-notes">
@@ -185,8 +183,8 @@ export function NodePreviewPanel({
                 className="node-preview-note-empty"
                 onClick={() => board.openNoteEditor(node.id)}
               >
-                <span className="note-card-label">详细说明节点</span>
-                <span className="node-preview-note-empty-text">暂无详细说明，点击新增</span>
+                <span className="note-card-label">说明节点</span>
+                <span className="node-preview-note-empty-text">暂无说明节点，点击新增</span>
               </button>
             ) : (
               notes.map((note) => (
@@ -324,7 +322,7 @@ function OrdinaryNodeSummary({
 }
 
 function TextContentPreview({ node }: { node: FileFlowNode }) {
-  const content = node.data.record.description;
+  const content = node.data.record.content;
   return (
     <div className="node-preview-text-content">
       {content || (
@@ -417,13 +415,13 @@ function PreviewNoteCard({ nodeId, note }: { nodeId: string; note: NoteRecord })
       }}
     >
       <div className="note-card-head">
-        <span className="note-card-label">详细说明节点</span>
+        <span className="note-card-label">说明节点</span>
         {note.title && <span className="note-card-title">{note.title}</span>}
         <span className="note-card-actions">
           <button
             type="button"
             className="icon-btn tiny"
-            title="编辑详细说明节点"
+            title="编辑说明节点"
             onClick={(event) => {
               event.stopPropagation();
               board.openNoteEditor(nodeId, note.id);
@@ -434,7 +432,7 @@ function PreviewNoteCard({ nodeId, note }: { nodeId: string; note: NoteRecord })
           <button
             type="button"
             className="icon-btn tiny danger"
-            title="删除详细说明节点"
+            title="删除说明节点"
             onClick={(event) => {
               event.stopPropagation();
               board.removeNote(note.id);

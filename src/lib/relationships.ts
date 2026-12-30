@@ -34,14 +34,14 @@ export function getOwnershipCandidates(
   const candidates: OwnershipCandidate[] = [];
   if (
     isOrdinaryNode(first) &&
-    second.parentId === null &&
+    second.parentId !== first.id &&
     !wouldCreateCycle(nodes, second.id, first.id)
   ) {
     candidates.push({ parentId: first.id, childId: second.id });
   }
   if (
     isOrdinaryNode(second) &&
-    first.parentId === null &&
+    first.parentId !== second.id &&
     !wouldCreateCycle(nodes, first.id, second.id)
   ) {
     candidates.push({ parentId: second.id, childId: first.id });

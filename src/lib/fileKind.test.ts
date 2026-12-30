@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { fileKindFromExtension, isImageExtension, isTextPreviewExtension } from './fileKind';
+import {
+  fileKindFromExtension,
+  isImageExtension,
+  isTextFileExtension,
+  isTextPreviewExtension,
+} from './fileKind';
 
 describe('fileKind', () => {
   it('classifies known extensions', () => {
@@ -10,6 +15,7 @@ describe('fileKind', () => {
     expect(fileKindFromExtension('xlsx')).toBe('spreadsheet');
     expect(fileKindFromExtension('tsx')).toBe('code');
     expect(fileKindFromExtension('md')).toBe('text');
+    expect(fileKindFromExtension('text')).toBe('text');
     expect(fileKindFromExtension('bin')).toBe('other');
     expect(fileKindFromExtension('')).toBe('other');
   });
@@ -28,5 +34,12 @@ describe('fileKind', () => {
     expect(isTextPreviewExtension('csv')).toBe(true);
     expect(isTextPreviewExtension('pdf')).toBe(false);
     expect(isTextPreviewExtension('png')).toBe(false);
+  });
+
+  it('identifies txt/text files for drag-to-text-node conversion', () => {
+    expect(isTextFileExtension('txt')).toBe(true);
+    expect(isTextFileExtension('TEXT')).toBe(true);
+    expect(isTextFileExtension('md')).toBe(false);
+    expect(isTextFileExtension('tsx')).toBe(false);
   });
 });

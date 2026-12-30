@@ -92,6 +92,7 @@ const KIND_BY_EXTENSION: Record<string, FileKind> = {
   vue: 'code',
   svelte: 'code',
   txt: 'text',
+  text: 'text',
   md: 'text',
   markdown: 'text',
   log: 'text',
@@ -110,4 +111,11 @@ export function isTextPreviewExtension(extension: string): boolean {
   const normalized = extension.toLowerCase();
   const kind = fileKindFromExtension(normalized);
   return kind === 'text' || kind === 'code' || normalized === 'csv';
+}
+
+const TEXT_NODE_EXTENSIONS = new Set(['txt', 'text']);
+
+/** Plain text files that become content text nodes when dragged onto the canvas. */
+export function isTextFileExtension(extension: string): boolean {
+  return TEXT_NODE_EXTENSIONS.has(extension.toLowerCase());
 }

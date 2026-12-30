@@ -50,11 +50,13 @@ import {
   renameProject,
   touchProject,
   updateEdgeLabel as persistEdgeLabel,
+  clearNoteOwner,
   updateNoteEdgeLabel,
   updateNoteOwner,
   updateNoteOwnerLabel,
   updateNotePosition,
   updateNodeCollapsed,
+  updateNodeContent,
   updateNodeDescription,
   updateNodeMetrics,
   updateNodeName as persistNodeName,
@@ -67,7 +69,7 @@ import {
 import type { SqlDb } from '../db/types';
 import { edgePairKey } from '../lib/edges';
 import { buildFileTree, filterTree } from '../lib/fileTree';
-import { isImageExtension } from '../lib/fileKind';
+import { isImageExtension, isTextFileExtension } from '../lib/fileKind';
 import {
   toFlowEdge,
   toFlowNode,
@@ -273,6 +275,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const [refreshing, setRefreshing] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
+  const [editingContentNodeId, setEditingContentNodeId] = useState<string | null>(null);
   const [editingEdgeId, setEditingEdgeId] = useState<string | null>(null);
   const [renamingNodeId, setRenamingNodeId] = useState<string | null>(null);
   const [selectedHierarchyEdgeIds, setSelectedHierarchyEdgeIds] = useState<Set<string>>(
@@ -996,6 +999,22 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
   }
 
+  function updateContent(nodeId: string, content: string) {
+    const db = dbRef.current;
+    if (!db) return;
+    const next = nodesRef.current.map((node) =>
+      node.id === nodeId
+        ? { ...node, data: { record: { ...node.data.record, content } } }
+        : node,
+    );
+    nodesRef.current = next;
+    setNodes(next);
+    void updateNodeContent(db, Number(nodeId), content).catch((error: unknown) => {
+      toast.push(`保存内容失败：${String(error)}`, 'error');
+    });
+    if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
+  }
+
   function updateName(nodeId: string, name: string) {
     const db = dbRef.current;
     if (!db) return;
@@ -1332,8 +1351,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     const materialized =
       note.x === null || note.y === null ? noteCardPosition(noteId) : null;
     try {
-      await updateNoteOwner(db, noteId, null);
-      await updateNoteOwnerLabel(db, noteId, '');
+      await clearNoteOwner(db, noteId);
       if (materialized) await updateNotePosition(db, noteId, materialized.x, materialized.y);
     } catch (error) {
       toast.push(`解除说明所属节点失败：${String(error)}`, 'error');
@@ -1353,6 +1371,92 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     commitNotes(nextNotes);
     setMenu(null);
     void touchProject(db, currentProject.id, Date.now());
+  }
+
+  async function convertNoteOwnerToRelation(noteId: number): Promise<boolean> {
+    const db = dbRef.current;
+    const currentProject = projectRef.current;
+    const note = notesRef.current.find((item) => item.id === noteId);
+    if (!db || !currentProject || !note || note.nodeId === null) return false;
+    const ownerNode = nodesRef.current.find(
+      (item) => item.data.record.id === note.nodeId,
+    );
+    if (!ownerNode) return false;
+
+    const materialized =
+      note.x === null || note.y === null ? noteCardPosition(noteId) : null;
+    const notePosition = materialized ?? { x: note.x ?? 0, y: note.y ?? 0 };
+    const noteToRight = notePosition.x >= ownerNode.position.x;
+    const pairKey = noteEdgePairKey(
+      { kind: 'node', id: note.nodeId },
+      { kind: 'note', id: noteId },
+    );
+    const existingRelation = noteEdgesRef.current.find(
+      (edge) =>
+        noteEdgePairKey(
+          { kind: edge.sourceKind, id: edge.sourceId },
+          { kind: edge.targetKind, id: edge.targetId },
+        ) === pairKey,
+    );
+    const relationLabel = note.ownerLabel || existingRelation?.label || '';
+    let createdRelation: NoteEdgeRecord | null = null;
+    let previousLabel: string | null = null;
+    try {
+      if (existingRelation) {
+        if (existingRelation.label !== relationLabel) {
+          await updateNoteEdgeLabel(db, existingRelation.id, relationLabel);
+          previousLabel = existingRelation.label;
+        }
+      } else {
+        createdRelation = await insertNoteEdge(db, {
+          projectId: currentProject.id,
+          sourceKind: 'node',
+          sourceId: note.nodeId,
+          targetKind: 'note',
+          targetId: noteId,
+          sourceHandle: noteToRight ? 'right' : 'left',
+          targetHandle: noteToRight ? 'left' : 'right',
+          label: relationLabel,
+        });
+      }
+      if (materialized) {
+        await updateNotePosition(db, noteId, materialized.x, materialized.y);
+      }
+      await clearNoteOwner(db, noteId);
+    } catch (error) {
+      if (createdRelation) {
+        await deleteNoteEdge(db, createdRelation.id).catch(() => undefined);
+      } else if (previousLabel !== null && existingRelation) {
+        await updateNoteEdgeLabel(db, existingRelation.id, previousLabel).catch(
+          () => undefined,
+        );
+      }
+      toast.push(`改为虚线失败：${String(error)}`, 'error');
+      return false;
+    }
+
+    const nextNoteEdges = existingRelation
+      ? noteEdgesRef.current.map((edge) =>
+          edge.id === existingRelation.id ? { ...edge, label: relationLabel } : edge,
+        )
+      : [...noteEdgesRef.current, createdRelation as NoteEdgeRecord];
+    commitNoteEdges(nextNoteEdges);
+    commitNotes(
+      notesRef.current.map((item) =>
+        item.id === noteId
+          ? {
+              ...item,
+              nodeId: null,
+              ownerLabel: '',
+              x: materialized ? materialized.x : item.x,
+              y: materialized ? materialized.y : item.y,
+            }
+          : item,
+      ),
+    );
+    setMenu(null);
+    void touchProject(db, currentProject.id, Date.now());
+    return true;
   }
 
   function openNoteOwnerPicker(noteId: number) {
@@ -1397,7 +1501,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       }
       if (projectRef.current) void touchProject(db, projectRef.current.id, now);
     } catch (error) {
-      toast.push(`保存详细说明节点失败：${String(error)}`, 'error');
+      toast.push(`保存说明节点失败：${String(error)}`, 'error');
       throw error;
     }
   }
@@ -1418,7 +1522,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     if (noteDialog?.noteId === noteId) setNoteDialog(null);
     if (noteOwnerPickerNoteId === noteId) setNoteOwnerPickerNoteId(null);
     void deleteNodeNote(db, noteId).catch((error: unknown) => {
-      toast.push(`删除详细说明节点失败：${String(error)}`, 'error');
+      toast.push(`删除说明节点失败：${String(error)}`, 'error');
     });
     if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
   }
@@ -1429,6 +1533,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     paths: string[],
     dropPoint: XYPosition,
     statsByPath: Map<string, PathStat>,
+    convertTextFiles = false,
   ): Promise<NodeRecord[]> {
     const db = dbRef.current;
     const currentProject = projectRef.current;
@@ -1454,22 +1559,45 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       const stat = statsByPath.get(path);
       const position = positions[index];
       const origin = isPathInside(currentProject.rootPath, path) ? 'project' : 'external';
+      const extension = extensionOf(path);
+      let textContent: string | null = null;
+      let textTruncated = false;
+      if (convertTextFiles && isTextFileExtension(extension) && stat?.exists) {
+        try {
+          const preview = await invoke<{ content: string; truncated: boolean }>(
+            'read_text_file',
+            { path },
+          );
+          textContent = preview.content;
+          textTruncated = preview.truncated;
+        } catch (error) {
+          toast.push(
+            `无法将 ${basename(path)} 转为文本节点，已作为文件节点添加：${String(error)}`,
+            'error',
+          );
+        }
+      }
       try {
         const record = await insertNode(db, {
           projectId: currentProject.id,
           nodeType: 'file',
+          isText: textContent !== null,
           path,
           origin,
           name: basename(path),
-          extension: extensionOf(path),
+          extension,
           size: stat?.size ?? null,
           mtime: stat?.mtime ?? null,
           x: position.x,
           y: position.y,
+          content: textContent ?? '',
           missing: !stat?.exists,
         });
         existing.add(path);
         created.push(record);
+        if (textTruncated) {
+          toast.push(`${basename(path)} 超过 200 KB，文本节点仅保留前 200 KB 内容`);
+        }
       } catch (error) {
         toast.push(`添加 ${basename(path)} 失败：${String(error)}`, 'error');
       }
@@ -1715,7 +1843,11 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     }
   }
 
-  async function addPaths(paths: string[], dropPoint: XYPosition) {
+  async function addPaths(
+    paths: string[],
+    dropPoint: XYPosition,
+    convertTextFiles = false,
+  ) {
     const db = dbRef.current;
     const currentProject = projectRef.current;
     if (!db || !currentProject || paths.length === 0) return;
@@ -1735,7 +1867,9 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     for (const directory of directories) {
       await expandFolder(directory, basename(directory), dropPoint);
     }
-    if (files.length > 0) await addFileNodes(files, dropPoint, statByPath);
+    if (files.length > 0) {
+      await addFileNodes(files, dropPoint, statByPath, convertTextFiles);
+    }
     // Dropping files/folders refreshes the project tree and every node's
     // existence/size/mtime so the user never has to press 刷新 afterwards.
     await refresh(false);
@@ -1793,7 +1927,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         extension: '',
         size: null,
         mtime: null,
-        description: content,
+        content,
         x: dialog.anchor.x - FILE_NODE_WIDTH / 2,
         y: dialog.anchor.y - TEXT_CONTENT_NODE_HEIGHT_ESTIMATE / 2,
       });
@@ -1853,7 +1987,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         return;
       }
       const position = screenToFlowPosition({ x: upEvent.clientX, y: upEvent.clientY });
-      void addPaths([path], position);
+      void addPaths([path], position, true);
     };
 
     const onCancel = () => cleanup();
@@ -2022,6 +2156,24 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       toast.push('说明与所属节点之间已经由实线连接，不能再添加普通连线', 'error');
       return false;
     }
+    const nodeEndpoint =
+      source.kind === 'node'
+        ? source
+        : target.kind === 'node'
+          ? target
+          : null;
+    const noteEndpoint = sourceNote ?? targetNote;
+    if (noteEndpoint && nodeEndpoint && nodeEndpoint.kind === 'node') {
+      if (noteEndpoint.nodeId !== null) {
+        const downgraded = await convertNoteOwnerToRelation(noteEndpoint.id);
+        if (!downgraded) return false;
+      }
+      await assignNoteOwner(noteEndpoint.id, nodeEndpoint.id);
+      return (
+        notesRef.current.find((note) => note.id === noteEndpoint.id)?.nodeId ===
+        nodeEndpoint.id
+      );
+    }
     if (!noteRelationIsAllowed(source, target)) {
       toast.push('这条说明连线已经存在', 'error');
       return false;
@@ -2051,14 +2203,24 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     childId: number,
   ) {
     const db = dbRef.current;
-    if (!db || !edgesRef.current.some((item) => item.id === edge.id)) return;
+    const currentProject = projectRef.current;
+    if (
+      !db ||
+      !currentProject ||
+      !edgesRef.current.some((item) => item.id === edge.id)
+    ) {
+      return;
+    }
     const parent = nodesRef.current.find((node) => node.data.record.id === parentId);
     const child = nodesRef.current.find((node) => node.data.record.id === childId);
     if (!parent || !child) return;
-    if (!canNodeBeParent(parent.data.record) || child.data.record.parentId !== null) {
+    if (!canNodeBeParent(parent.data.record)) {
       toast.push('这两个节点目前不能改为从属关系', 'error');
       return;
     }
+    const previousParentId = child.data.record.parentId;
+    const previousParentLabel = child.data.record.parentLabel;
+    if (previousParentId === parentId) return;
     const records = nodesRef.current.map((node) => node.data.record);
     if (wouldCreateCycle(records, childId, parentId)) {
       toast.push('不能创建循环的从属关系', 'error');
@@ -2066,21 +2228,82 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     }
 
     const label = edge.data?.label ?? '';
+    const previousParent =
+      previousParentId === null
+        ? null
+        : nodesRef.current.find((node) => node.data.record.id === previousParentId) ??
+          null;
+    const previousPairKey =
+      previousParentId === null ? null : edgePairKey(previousParentId, childId);
+    const existingPreviousRelation =
+      previousPairKey === null
+        ? undefined
+        : edgesRef.current.find(
+            (item) =>
+              item.id !== edge.id &&
+              edgePairKey(Number(item.source), Number(item.target)) === previousPairKey,
+          );
+    const oldRelationLabel =
+      previousParentLabel || existingPreviousRelation?.data?.label || '';
     const parentWasCollapsed = parent.data.record.collapsed;
+    let createdPreviousRelation: EdgeRecord | null = null;
+    let previousRelationLabelBeforeUpdate: string | null = null;
+    let parentUpdated = false;
     try {
+      if (previousParent) {
+        if (existingPreviousRelation) {
+          const existingLabel = existingPreviousRelation.data?.label ?? '';
+          if (oldRelationLabel !== existingLabel) {
+            await persistEdgeLabel(db, Number(existingPreviousRelation.id), oldRelationLabel);
+            previousRelationLabelBeforeUpdate = existingLabel;
+          }
+        } else {
+          const childToRight = child.position.x >= previousParent.position.x;
+          createdPreviousRelation = await insertEdge(db, {
+            projectId: currentProject.id,
+            source: previousParentId as number,
+            target: childId,
+            sourceHandle: childToRight ? 'right' : 'left',
+            targetHandle: childToRight ? 'left' : 'right',
+            label: oldRelationLabel,
+          });
+        }
+      }
       await updateNodeParentId(db, childId, parentId, label);
+      parentUpdated = true;
       try {
         await deleteEdge(db, Number(edge.id));
       } catch (error) {
         await updateNodeParentId(
           db,
           childId,
-          child.data.record.parentId,
-          child.data.record.parentLabel,
+          previousParentId,
+          previousParentLabel,
         ).catch(() => undefined);
+        parentUpdated = false;
         throw error;
       }
     } catch (error) {
+      if (parentUpdated) {
+        await updateNodeParentId(
+          db,
+          childId,
+          previousParentId,
+          previousParentLabel,
+        ).catch(() => undefined);
+      }
+      if (createdPreviousRelation) {
+        await deleteEdge(db, Number(createdPreviousRelation.id)).catch(() => undefined);
+      } else if (
+        previousRelationLabelBeforeUpdate !== null &&
+        existingPreviousRelation
+      ) {
+        await persistEdgeLabel(
+          db,
+          Number(existingPreviousRelation.id),
+          previousRelationLabelBeforeUpdate,
+        ).catch(() => undefined);
+      }
       toast.push(`改为从属关系失败：${String(error)}`, 'error');
       return;
     }
@@ -2090,7 +2313,19 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       });
     }
 
-    const nextEdges = edgesRef.current.filter((item) => item.id !== edge.id);
+    let nextEdges = edgesRef.current.filter((item) => item.id !== edge.id);
+    if (existingPreviousRelation) {
+      nextEdges = nextEdges.map((item) =>
+        item.id === existingPreviousRelation.id
+          ? {
+              ...item,
+              data: { label: oldRelationLabel, kind: item.data?.kind ?? 'relation' },
+            }
+          : item,
+      );
+    } else if (createdPreviousRelation) {
+      nextEdges = [...nextEdges, toFlowEdge(createdPreviousRelation)];
+    }
     const nextNodes = nodesRef.current.map((node) => {
       if (node.id === child.id) {
         return {
@@ -2672,11 +2907,20 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   function startEditingDescription(nodeId: string) {
     setRenamingNodeId(null);
     setEditingEdgeId(null);
+    setEditingContentNodeId(null);
     setEditingNodeId(nodeId);
+  }
+
+  function startEditingContent(nodeId: string) {
+    setRenamingNodeId(null);
+    setEditingEdgeId(null);
+    setEditingNodeId(null);
+    setEditingContentNodeId(nodeId);
   }
 
   function startRenamingNode(nodeId: string) {
     setEditingNodeId(null);
+    setEditingContentNodeId(null);
     setEditingEdgeId(null);
     setRenamingNodeId(nodeId);
   }
@@ -2701,6 +2945,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     }
     setRenamingNodeId(null);
     setEditingNodeId(null);
+    setEditingContentNodeId(null);
     setEditingEdgeId(edgeId);
   }
 
@@ -2808,7 +3053,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       if (!note) return [];
       const items: ContextMenuItem[] = [
         {
-          label: '编辑详细说明节点',
+          label: '编辑说明节点',
           icon: <Pencil size={15} />,
           onSelect: () =>
             openNoteEditor(note.nodeId === null ? null : String(note.nodeId), note.id),
@@ -2835,7 +3080,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         );
       }
       items.push({
-        label: '删除详细说明节点',
+        label: '删除说明节点',
         icon: <Trash2 size={15} />,
         danger: true,
         onSelect: () => removeNote(note.id),
@@ -2868,13 +3113,22 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           icon: <Pencil size={15} />,
           onSelect: () => startRenamingNode(current.nodeId),
         },
+      );
+      if (record.isText) {
+        items.push({
+          label: '编辑内容',
+          icon: <Pencil size={15} />,
+          onSelect: () => startEditingContent(current.nodeId),
+        });
+      }
+      items.push(
         {
-          label: record.isText ? '编辑内容' : '编辑说明',
+          label: '编辑说明',
           icon: <Pencil size={15} />,
           onSelect: () => startEditingDescription(current.nodeId),
         },
         {
-          label: '添加详细说明节点',
+          label: '添加说明节点',
           icon: <StickyNote size={15} />,
           onSelect: () => openNoteEditor(current.nodeId),
         },
@@ -2928,6 +3182,11 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
             onSelect: () => startEditingEdgeLabel(current.edgeId),
           },
           {
+            label: '改为虚线',
+            icon: <Unlink size={15} />,
+            onSelect: () => void convertNoteOwnerToRelation(noteOwnerId),
+          },
+          {
             label: '更改所属节点…',
             icon: <GitBranch size={15} />,
             onSelect: () => openNoteOwnerPicker(noteOwnerId),
@@ -2966,7 +3225,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
             onSelect: () => startEditingEdgeLabel(current.edgeId),
           },
           {
-            label: '改为虚线（关联关系）',
+            label: '改为虚线',
             icon: <Unlink size={15} />,
             onSelect: () =>
               void convertOwnershipToRelation(
@@ -2995,24 +3254,42 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       const second = nodesRef.current.find((node) => node.id === edge.target);
       if (first && second) {
         const records = nodesRef.current.map((node) => node.data.record);
-        for (const candidate of getOwnershipCandidates(
+        const candidates = getOwnershipCandidates(
           first.data.record,
           second.data.record,
           records,
-        )) {
+        );
+        const conversionItems = candidates.flatMap((candidate) => {
           const parent = nodesRef.current.find(
             (node) => node.data.record.id === candidate.parentId,
           );
-          if (!parent) continue;
+          if (!parent) return [];
+          return [
+            {
+              label:
+                candidates.length === 1
+                  ? '改为实线'
+                  : `「${shortNodeName(parent.data.record.name)}」为父节点`,
+              onSelect: () =>
+                void convertRelationToOwnership(
+                  edge,
+                  candidate.parentId,
+                  candidate.childId,
+                ),
+            },
+          ];
+        });
+        if (conversionItems.length === 1) {
           items.push({
-            label: `改为实线（${shortNodeName(parent.data.record.name)} 为父节点）`,
+            label: '改为实线',
             icon: <Link2 size={15} />,
-            onSelect: () =>
-              void convertRelationToOwnership(
-                edge,
-                candidate.parentId,
-                candidate.childId,
-              ),
+            onSelect: conversionItems[0].onSelect,
+          });
+        } else if (conversionItems.length > 1) {
+          items.push({
+            label: '改为实线',
+            icon: <Link2 size={15} />,
+            submenu: conversionItems,
           });
         }
       }
@@ -3045,7 +3322,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
             onSelect: () => openAddDialog('project', current.position),
           },
           {
-            label: '详细说明节点',
+            label: '说明节点',
             icon: <StickyNote size={15} />,
             onSelect: () => openStandaloneNoteEditor(current.position),
           },
@@ -3108,11 +3385,15 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const boardActions: BoardActions = {
     query,
     editingNodeId,
+    editingContentNodeId,
     editingEdgeId,
     renamingNodeId,
     startEditingDescription,
     stopEditingDescription: () => setEditingNodeId(null),
     updateDescription,
+    startEditingContent,
+    stopEditingContent: () => setEditingContentNodeId(null),
+    updateContent,
     startRenamingNode,
     stopRenamingNode: () => setRenamingNodeId(null),
     updateNodeName: updateName,
@@ -3275,7 +3556,20 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           />
           <div className="canvas-area" ref={canvasAreaRef}>
             <div className="canvas-hint">
-              左键拖动平移 · Shift 拖动框选 · 拖动自动吸附对齐（含详细说明节点） · 滚轮缩放
+              左键拖动平移 · Shift 拖动框选 · 拖动自动吸附对齐（含说明节点） · 滚轮缩放
+            </div>
+            <div
+              className={`canvas-legend ${selectedPreviewNode ? 'is-preview-open' : ''}`}
+              aria-label="连线类型说明"
+            >
+              <div className="canvas-legend-row">
+                <span className="canvas-legend-line" />
+                实线：归属 / 从属
+              </div>
+              <div className="canvas-legend-row">
+                <span className="canvas-legend-line dashed" />
+                虚线：关联
+              </div>
             </div>
             {scanError && (
               <div className="scan-banner" role="alert">
@@ -3349,7 +3643,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
               onSelectionDragStop={(_event, dragged) => finishNodeDrag(dragged)}
               onBeforeDelete={handleBeforeDelete}
               isValidConnection={isValidConnection}
-              onAddPaths={(paths, position) => void addPaths(paths, position)}
+              onAddPaths={(paths, position) => void addPaths(paths, position, true)}
             />
           </div>
           {selectedPreviewNode && (
@@ -3425,7 +3719,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         {noteOwnerPickerNoteId !== null && noteOwnerPickerNote && (
           <NodePickerDialog
             nodes={noteOwnerPickerCandidates}
-            title={`为「${noteOwnerPickerNote.title || '详细说明节点'}」选择所属节点`}
+            title={`为「${noteOwnerPickerNote.title || '说明节点'}」选择所属节点`}
             emptyText="没有可选的节点，请先创建一个节点。"
             onPick={(nodeId) => {
               const noteId = noteOwnerPickerNoteId;

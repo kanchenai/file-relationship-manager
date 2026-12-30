@@ -92,7 +92,7 @@ export function NoteEditorDialog({ nodeName, note, onSave, onClose }: NoteEditor
       >
         <div className="modal-header">
           <h2>
-            {note ? '编辑详细说明节点' : '添加详细说明节点'}
+            {note ? '编辑说明节点' : '添加说明节点'}
             {nodeName ? ` · ${nodeName}` : ''}
           </h2>
           <button
@@ -137,13 +137,13 @@ export function NoteEditorDialog({ nodeName, note, onSave, onClose }: NoteEditor
 
           {kind === 'text' ? (
             <label className="note-field">
-              <span>详细说明</span>
+              <span>说明内容</span>
               <textarea
                 className="note-text-input"
                 rows={7}
                 value={text}
                 onChange={(event) => setText(event.target.value)}
-                placeholder="写下详细说明、注意事项……"
+                placeholder="写下说明、注意事项……"
               />
             </label>
           ) : (

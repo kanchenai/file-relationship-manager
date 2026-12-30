@@ -18,6 +18,7 @@ function node(partial: Partial<NodeRecord> & Pick<NodeRecord, 'id' | 'path' | 'o
     width: null,
     height: null,
     description: '',
+    content: '',
     missing: false,
     collapsed: false,
     ...partial,

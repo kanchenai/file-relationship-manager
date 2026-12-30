@@ -22,6 +22,7 @@ export const SCHEMA_STATEMENTS: string[] = [
     width REAL,
     height REAL,
     description TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL DEFAULT '',
     is_text INTEGER NOT NULL DEFAULT 0,
     missing INTEGER NOT NULL DEFAULT 0,
     collapsed INTEGER NOT NULL DEFAULT 0,
@@ -89,6 +90,7 @@ export const NODE_COLUMN_MIGRATIONS: Array<{ name: string; definition: string }>
   { name: 'collapsed', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { name: 'parent_label', definition: "TEXT NOT NULL DEFAULT ''" },
   { name: 'is_text', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  { name: 'content', definition: "TEXT NOT NULL DEFAULT ''" },
 ];
 
 export function nodeColumnMigrationStatements(existingColumns: Iterable<string>): string[] {

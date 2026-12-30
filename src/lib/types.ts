@@ -41,6 +41,8 @@ export interface NodeRecord {
   width: number | null;
   height: number | null;
   description: string;
+  /** Content of a text node; separate from its short description. */
+  content: string;
   missing: boolean;
   collapsed: boolean;
 }

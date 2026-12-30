@@ -41,6 +41,7 @@ interface NodeRow {
   width: number | null;
   height: number | null;
   description: string;
+  content: string;
   missing: number;
   collapsed: number;
 }
@@ -110,6 +111,7 @@ function mapNode(row: NodeRow): NodeRecord {
     width: row.width === null || row.width === undefined ? null : Number(row.width),
     height: row.height === null || row.height === undefined ? null : Number(row.height),
     description: row.description,
+    content: row.content ?? '',
     missing: Boolean(row.missing),
     collapsed: Boolean(row.collapsed),
   };
@@ -271,12 +273,13 @@ export interface NewNodeInput {
   width?: number | null;
   height?: number | null;
   description?: string;
+  content?: string;
   missing?: boolean;
 }
 
 const NODE_COLUMNS = `id, project_id AS projectId, node_type AS nodeType, path, origin,
   parent_id AS parentId, parent_label AS parentLabel, name, extension, size, mtime, x, y, width, height,
-  description, is_text AS isText, missing, collapsed`;
+  description, content, is_text AS isText, missing, collapsed`;
 
 export async function getNode(db: SqlDb, id: number): Promise<NodeRecord | null> {
   const rows = await db.select<NodeRow[]>(
@@ -298,8 +301,8 @@ export async function insertNode(db: SqlDb, input: NewNodeInput): Promise<NodeRe
   const result = await db.execute(
     `INSERT INTO nodes
        (project_id, node_type, is_text, path, origin, parent_id, name, extension, size, mtime,
-        x, y, width, height, description, missing)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+        x, y, width, height, description, content, missing)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
     [
       input.projectId,
       input.nodeType ?? 'file',
@@ -316,6 +319,7 @@ export async function insertNode(db: SqlDb, input: NewNodeInput): Promise<NodeRe
       input.width ?? null,
       input.height ?? null,
       input.description ?? '',
+      input.content ?? '',
       input.missing ?? false,
     ],
   );
@@ -339,6 +343,14 @@ export async function updateNodeDescription(
   description: string,
 ): Promise<void> {
   await db.execute('UPDATE nodes SET description = $1 WHERE id = $2', [description, id]);
+}
+
+export async function updateNodeContent(
+  db: SqlDb,
+  id: number,
+  content: string,
+): Promise<void> {
+  await db.execute('UPDATE nodes SET content = $1 WHERE id = $2', [content, id]);
 }
 
 export async function updateNodeMetrics(
@@ -592,6 +604,12 @@ export async function updateNoteOwnerLabel(
   ownerLabel: string,
 ): Promise<void> {
   await db.execute('UPDATE node_notes SET owner_label = $1 WHERE id = $2', [ownerLabel, id]);
+}
+
+export async function clearNoteOwner(db: SqlDb, id: number): Promise<void> {
+  await db.execute("UPDATE node_notes SET node_id = NULL, owner_label = '' WHERE id = $1", [
+    id,
+  ]);
 }
 
 export async function updateNotePosition(
