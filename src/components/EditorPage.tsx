@@ -104,7 +104,12 @@ import { isFileLikeNode, SYNTHETIC_NODE_PATH_PREFIX } from '../lib/nodeKind';
 import { computeNotePositions, NOTE_HEIGHT_ESTIMATE } from '../lib/noteLayout';
 import { noteEdgePairKey } from '../lib/noteEdges';
 import { basename, extensionOf, isPathInside } from '../lib/paths';
-import { gridPositions } from '../lib/placement';
+import {
+  gridPositions,
+  handleAlignedPosition,
+  targetHandleForSource,
+  type ConnectionHandleSide,
+} from '../lib/placement';
 import { computeRefreshPatches } from '../lib/refresh';
 import { defaultsToOwnership, getOwnershipCandidates } from '../lib/relationships';
 import { nodeMatchesQuery } from '../lib/search';
@@ -139,7 +144,11 @@ import { useToast } from './Toast';
 
 const LARGE_EXPANSION_THRESHOLD = 150;
 const EMPTY_FILE_CARD_HEIGHT_ESTIMATE = 39;
-const PENDING_CENTER_SETTLE_MS = 10_000;
+const PENDING_PLACEMENT_SETTLE_MS = 10_000;
+
+type PendingNodePlacement =
+  | { kind: 'center'; point: XYPosition }
+  | { kind: 'handle'; point: XYPosition; handle: ConnectionHandleSide };
 
 type MenuState =
   | { kind: 'node'; x: number; y: number; nodeId: string }
@@ -257,7 +266,10 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const renameCancelledRef = useRef(false);
   const connectionMadeRef = useRef(false);
   const measuredSizesRef = useRef(new Map<string, { width: number; height: number }>());
-  const pendingNodeCentersRef = useRef(new Map<string, XYPosition>());
+  const pendingNodePlacementsRef = useRef(new Map<string, PendingNodePlacement>());
+  const pendingNoteHandlesRef = useRef(
+    new Map<number, { point: XYPosition; handle: ConnectionHandleSide }>(),
+  );
   const activeDragIdsRef = useRef<Set<string>>(new Set());
   const activeNoteDragIdsRef = useRef<Set<number>>(new Set());
   const deletePromptResolverRef = useRef<((choice: RemoveNodesChoice) => void) | null>(null);
@@ -298,6 +310,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     nodeId: string | null;
     noteId: number | null;
     anchor: XYPosition | null;
+    targetHandle: ConnectionHandleSide | null;
   } | null>(null);
   const [deletePrompt, setDeletePrompt] = useState<DeletePromptState | null>(null);
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
@@ -491,7 +504,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   }, [notes, hiddenNodeIds]);
 
   useEffect(() => {
-    const pending = pendingNodeCentersRef.current;
+    const pending = pendingNodePlacementsRef.current;
     if (pending.size === 0) return;
     const zoom = getZoom() || 1;
     let changed = false;
@@ -499,13 +512,29 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     const next = nodesRef.current.map((node) => {
       const target = pending.get(node.id);
       if (!target) return node;
-      const card = document.querySelector<HTMLElement>(
-        `.react-flow__node[data-id="${node.id}"] .file-node`,
-      );
-      const measured = card?.getBoundingClientRect() ?? null;
-      if (!measured) return node;
-      const x = target.x - measured.width / zoom / 2;
-      const y = target.y - measured.height / zoom / 2;
+      let x: number;
+      let y: number;
+      if (target.kind === 'center') {
+        const card = document.querySelector<HTMLElement>(
+          `.react-flow__node[data-id="${node.id}"] .file-node`,
+        );
+        const measured = card?.getBoundingClientRect() ?? null;
+        if (!measured) return node;
+        x = target.point.x - measured.width / zoom / 2;
+        y = target.point.y - measured.height / zoom / 2;
+      } else {
+        const nodeElement = document.querySelector<HTMLElement>(
+          `.react-flow__node[data-id="${node.id}"]`,
+        );
+        const handleElement = nodeElement?.querySelector<HTMLElement>(
+          `.react-flow__handle-${target.handle}`,
+        );
+        if (!nodeElement || !handleElement) return node;
+        const nodeRect = nodeElement.getBoundingClientRect();
+        const handleRect = handleElement.getBoundingClientRect();
+        x = target.point.x - (handleRect.left - nodeRect.left) / zoom;
+        y = target.point.y - (handleRect.top - nodeRect.top) / zoom;
+      }
       if (
         Math.abs(node.position.x - x) < 0.5 &&
         Math.abs(node.position.y - y) < 0.5
@@ -521,6 +550,42 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     commitNodes(next);
     void persistPositions(centered);
   }, [nodes]);
+
+  useEffect(() => {
+    const pending = pendingNoteHandlesRef.current;
+    if (pending.size === 0) return;
+    const zoom = getZoom() || 1;
+    let changed = false;
+    const adjusted: NoteRecord[] = [];
+    const next = notesRef.current.map((note) => {
+      const target = pending.get(note.id);
+      if (!target) return note;
+      const nodeElement = document.querySelector<HTMLElement>(
+        `.react-flow__node[data-id="note:${note.id}"]`,
+      );
+      const handleElement = nodeElement?.querySelector<HTMLElement>(
+        `.react-flow__handle-${target.handle}`,
+      );
+      if (!nodeElement || !handleElement) return note;
+      const nodeRect = nodeElement.getBoundingClientRect();
+      const handleRect = handleElement.getBoundingClientRect();
+      const x = target.point.x - (handleRect.left - nodeRect.left) / zoom;
+      const y = target.point.y - (handleRect.top - nodeRect.top) / zoom;
+      if (
+        Math.abs((note.x ?? 0) - x) < 0.5 &&
+        Math.abs((note.y ?? 0) - y) < 0.5
+      ) {
+        return note;
+      }
+      changed = true;
+      const adjustedNote = { ...note, x, y };
+      adjusted.push(adjustedNote);
+      return adjustedNote;
+    });
+    if (!changed) return;
+    commitNotes(next);
+    void persistNotePositions(adjusted.map((note) => note.id));
+  }, [notes, noteMeasurements]);
 
   const parentPickerCandidates = useMemo(() => {
     if (!parentPickerNodeId) return [];
@@ -615,6 +680,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         } else if (change.type === 'position' && change.position) {
           if (change.dragging === true) {
             hasDraggingNoteChange = true;
+            pendingNoteHandlesRef.current.delete(noteId);
             dragPositionUpdates.set(noteId, change.position);
             activeNoteDragIdsRef.current.add(noteId);
           } else if (
@@ -724,7 +790,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       if (change.dragging === true) {
         hasDraggingChange = true;
         draggedIds.add(change.id);
-        pendingNodeCentersRef.current.delete(change.id);
+        pendingNodePlacementsRef.current.delete(change.id);
         activeDragIdsRef.current.add(change.id);
       }
     }
@@ -981,7 +1047,8 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         const db = await openDatabase();
         dbRef.current = db;
         measuredSizesRef.current.clear();
-        pendingNodeCentersRef.current.clear();
+        pendingNodePlacementsRef.current.clear();
+        pendingNoteHandlesRef.current.clear();
         setNoteMeasurements(new Map());
         const loadedProject = await getProject(db, projectId);
         if (!loadedProject) {
@@ -1035,7 +1102,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   // ------------------------------------------------------------- node text
 
   function updateDescription(nodeId: string, description: string) {
-    pendingNodeCentersRef.current.delete(nodeId);
+    pendingNodePlacementsRef.current.delete(nodeId);
     const db = dbRef.current;
     if (!db) return;
     const target = nodesRef.current.find((node) => node.id === nodeId);
@@ -1056,7 +1123,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   }
 
   function updateContent(nodeId: string, content: string) {
-    pendingNodeCentersRef.current.delete(nodeId);
+    pendingNodePlacementsRef.current.delete(nodeId);
     const db = dbRef.current;
     if (!db) return;
     const next = nodesRef.current.map((node) =>
@@ -1073,7 +1140,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   }
 
   function updateName(nodeId: string, name: string) {
-    pendingNodeCentersRef.current.delete(nodeId);
+    pendingNodePlacementsRef.current.delete(nodeId);
     const db = dbRef.current;
     if (!db) return;
     const next = nodesRef.current.map((node) =>
@@ -1295,7 +1362,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   }
 
   function resizeImageNode(nodeId: string, width: number) {
-    pendingNodeCentersRef.current.delete(nodeId);
+    pendingNodePlacementsRef.current.delete(nodeId);
     const db = dbRef.current;
     if (!db) return;
     const clamped = Math.round(Math.max(80, Math.min(1200, width)));
@@ -1326,7 +1393,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     if (noteId === undefined) {
       if (!nodeId || !nodesRef.current.some((item) => item.id === nodeId)) return;
       setMenu(null);
-      setNoteDialog({ nodeId, noteId: null, anchor: null });
+      setNoteDialog({ nodeId, noteId: null, anchor: null, targetHandle: null });
       return;
     }
     const note = notesRef.current.find((item) => item.id === noteId);
@@ -1336,13 +1403,14 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       nodeId: note.nodeId === null ? null : String(note.nodeId),
       noteId,
       anchor: null,
+      targetHandle: null,
     });
   }
 
   function openStandaloneNoteEditor(point: XYPosition) {
     setMenu(null);
     setConnectionMenu(null);
-    setNoteDialog({ nodeId: null, noteId: null, anchor: point });
+    setNoteDialog({ nodeId: null, noteId: null, anchor: point, targetHandle: null });
   }
 
   function openConnectionNoteEditor(draft: ConnectionDraftState) {
@@ -1353,6 +1421,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       nodeId: draft.sourceId,
       noteId: null,
       anchor: draft.flowPosition,
+      targetHandle: targetHandleForSource(draft.sourceHandleId),
     });
   }
 
@@ -1549,10 +1618,17 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         if (!currentProject) throw new Error('说明编辑窗口已失效');
         const nodeId = noteDialog.nodeId === null ? null : Number(noteDialog.nodeId);
         const position = noteDialog.anchor
-          ? {
-              x: noteDialog.anchor.x - FILE_NODE_WIDTH / 2,
-              y: noteDialog.anchor.y - NOTE_HEIGHT_ESTIMATE / 2,
-            }
+          ? noteDialog.targetHandle
+            ? handleAlignedPosition(
+                noteDialog.anchor,
+                noteDialog.targetHandle,
+                FILE_NODE_WIDTH,
+                NOTE_HEIGHT_ESTIMATE,
+              )
+            : {
+                x: noteDialog.anchor.x - FILE_NODE_WIDTH / 2,
+                y: noteDialog.anchor.y - NOTE_HEIGHT_ESTIMATE / 2,
+              }
           : null;
         if (nodeId === null && !position) {
           throw new Error('说明创建位置已失效');
@@ -1567,6 +1643,15 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           y: position?.y ?? null,
         });
         commitNotes([...notesRef.current, created]);
+        if (noteDialog.anchor && noteDialog.targetHandle) {
+          pendingNoteHandlesRef.current.set(created.id, {
+            point: noteDialog.anchor,
+            handle: noteDialog.targetHandle,
+          });
+          window.setTimeout(() => {
+            pendingNoteHandlesRef.current.delete(created.id);
+          }, PENDING_PLACEMENT_SETTLE_MS);
+        }
       }
       if (projectRef.current) void touchProject(db, projectRef.current.id, now);
     } catch (error) {
@@ -1578,6 +1663,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   function removeNote(noteId: number) {
     const db = dbRef.current;
     if (!db) return;
+    pendingNoteHandlesRef.current.delete(noteId);
     commitNotes(notesRef.current.filter((note) => note.id !== noteId));
     commitNoteEdges(
       noteEdgesRef.current.filter(
@@ -1603,6 +1689,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     dropPoint: XYPosition,
     statsByPath: Map<string, PathStat>,
     convertTextFiles = false,
+    handlePlacement: { point: XYPosition; handle: ConnectionHandleSide } | null = null,
   ): Promise<NodeRecord[]> {
     const db = dbRef.current;
     const currentProject = projectRef.current;
@@ -1626,6 +1713,8 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       FILE_NODE_WIDTH + 20,
       220,
     );
+    const placement =
+      handlePlacement && unique.length === 1 ? handlePlacement : null;
     const created: NodeRecord[] = [];
 
     for (const [index, path] of unique.entries()) {
@@ -1656,10 +1745,17 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           : isImageExtension(extension)
             ? FILE_NODE_HEIGHT_ESTIMATE - 20
             : EMPTY_FILE_CARD_HEIGHT_ESTIMATE;
-      const position = {
-        x: targetCenter.x - FILE_NODE_WIDTH / 2,
-        y: targetCenter.y - initialHeight / 2,
-      };
+      const position = placement
+        ? handleAlignedPosition(
+            placement.point,
+            placement.handle,
+            FILE_NODE_WIDTH,
+            initialHeight,
+          )
+        : {
+            x: targetCenter.x - FILE_NODE_WIDTH / 2,
+            y: targetCenter.y - initialHeight / 2,
+          };
       const isConvertedText = textContent !== null;
       try {
         const record = await insertNode(db, {
@@ -1679,10 +1775,15 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         });
         existing.add(path);
         created.push(record);
-        pendingNodeCentersRef.current.set(String(record.id), targetCenter);
+        pendingNodePlacementsRef.current.set(
+          String(record.id),
+          placement
+            ? { kind: 'handle', point: placement.point, handle: placement.handle }
+            : { kind: 'center', point: targetCenter },
+        );
         window.setTimeout(() => {
-          pendingNodeCentersRef.current.delete(String(record.id));
-        }, PENDING_CENTER_SETTLE_MS);
+          pendingNodePlacementsRef.current.delete(String(record.id));
+        }, PENDING_PLACEMENT_SETTLE_MS);
         if (textTruncated) {
           toast.push(`${basename(path)} 超过 200 KB，文本节点仅保留前 200 KB 内容`);
         }
@@ -2004,6 +2105,20 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     if (!dialog) return;
     if (!db || !currentProject) throw new Error('项目已关闭');
     try {
+      const targetHandle = dialog.connection
+        ? targetHandleForSource(dialog.connection.sourceHandleId)
+        : null;
+      const position = targetHandle
+        ? handleAlignedPosition(
+            dialog.anchor,
+            targetHandle,
+            FILE_NODE_WIDTH,
+            TEXT_CONTENT_NODE_HEIGHT_ESTIMATE - 20,
+          )
+        : {
+            x: dialog.anchor.x - FILE_NODE_WIDTH / 2,
+            y: dialog.anchor.y - TEXT_CONTENT_NODE_HEIGHT_ESTIMATE / 2,
+          };
       const record = await insertNode(db, {
         projectId: currentProject.id,
         nodeType: 'file',
@@ -2015,14 +2130,22 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         size: null,
         mtime: null,
         content,
-        x: dialog.anchor.x - FILE_NODE_WIDTH / 2,
-        y: dialog.anchor.y - TEXT_CONTENT_NODE_HEIGHT_ESTIMATE / 2,
+        x: position.x,
+        y: position.y,
       });
       commitNodes([...nodesRef.current, toFlowNode(record)]);
       setEditingNodeId(null);
       setEditingEdgeId(null);
       setRenamingNodeId(null);
       if (dialog.connection) {
+        pendingNodePlacementsRef.current.set(String(record.id), {
+          kind: 'handle',
+          point: dialog.anchor,
+          handle: targetHandleForSource(dialog.connection.sourceHandleId),
+        });
+        window.setTimeout(() => {
+          pendingNodePlacementsRef.current.delete(String(record.id));
+        }, PENDING_PLACEMENT_SETTLE_MS);
         await assignParent(String(record.id), Number(dialog.connection.sourceId));
       }
       void touchProject(db, currentProject.id, Date.now());
@@ -2615,6 +2738,13 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     const currentProject = projectRef.current;
     if (!db || !currentProject) return;
     try {
+      const targetHandle = targetHandleForSource(draft.sourceHandleId);
+      const position = handleAlignedPosition(
+        draft.flowPosition,
+        targetHandle,
+        FILE_NODE_WIDTH,
+        EMPTY_FILE_CARD_HEIGHT_ESTIMATE,
+      );
       const record = await insertNode(db, {
         projectId: currentProject.id,
         nodeType: 'parent',
@@ -2624,13 +2754,21 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         extension: '',
         size: null,
         mtime: null,
-        x: draft.flowPosition.x - FILE_NODE_WIDTH / 2,
-        y: draft.flowPosition.y - PARENT_NODE_HEIGHT_ESTIMATE / 2,
+        x: position.x,
+        y: position.y,
       });
       commitNodes([...nodesRef.current, toFlowNode(record)]);
       setEditingNodeId(null);
       setEditingEdgeId(null);
       setRenamingNodeId(String(record.id));
+      pendingNodePlacementsRef.current.set(String(record.id), {
+        kind: 'handle',
+        point: draft.flowPosition,
+        handle: targetHandle,
+      });
+      window.setTimeout(() => {
+        pendingNodePlacementsRef.current.delete(String(record.id));
+      }, PENDING_PLACEMENT_SETTLE_MS);
       await assignParent(String(record.id), Number(draft.sourceId));
       void touchProject(db, currentProject.id, Date.now());
     } catch (error) {
@@ -2663,7 +2801,10 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       return;
     }
     const statByPath = new Map(stats.map((stat) => [stat.path, stat]));
-    const created = await addFileNodes([selected], draft.flowPosition, statByPath);
+    const created = await addFileNodes([selected], draft.flowPosition, statByPath, false, {
+      point: draft.flowPosition,
+      handle: targetHandleForSource(draft.sourceHandleId),
+    });
     if (created[0]) {
       await assignParent(String(created[0].id), Number(draft.sourceId));
     }
@@ -2719,7 +2860,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       }
     }
     for (const id of deleteIds) {
-      pendingNodeCentersRef.current.delete(String(id));
+      pendingNodePlacementsRef.current.delete(String(id));
     }
 
     const survivors = current
@@ -2993,7 +3134,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   // ------------------------------------------------------------- editing states
 
   function startEditingDescription(nodeId: string) {
-    pendingNodeCentersRef.current.delete(nodeId);
+    pendingNodePlacementsRef.current.delete(nodeId);
     setRenamingNodeId(null);
     setEditingEdgeId(null);
     setEditingContentNodeId(null);
@@ -3001,7 +3142,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   }
 
   function startEditingContent(nodeId: string) {
-    pendingNodeCentersRef.current.delete(nodeId);
+    pendingNodePlacementsRef.current.delete(nodeId);
     setRenamingNodeId(null);
     setEditingEdgeId(null);
     setEditingNodeId(null);
@@ -3009,7 +3150,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   }
 
   function startRenamingNode(nodeId: string) {
-    pendingNodeCentersRef.current.delete(nodeId);
+    pendingNodePlacementsRef.current.delete(nodeId);
     setEditingNodeId(null);
     setEditingContentNodeId(null);
     setEditingEdgeId(null);
