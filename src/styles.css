@@ -912,7 +912,7 @@ body.is-dragging-file * {
   padding: 8px 11px;
   border: 1px solid #263c5c;
   border-radius: 9px;
-  background: rgba(10, 18, 33, 0.7);
+  background: rgba(10, 18, 33, 0.3);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
   color: #c7d5ea;
   font-size: 11px;
