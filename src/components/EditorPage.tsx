@@ -20,6 +20,7 @@ import {
   FolderOpen,
   GitBranch,
   Link2,
+  LayoutGrid,
   LoaderCircle,
   Maximize2,
   Pencil,
@@ -81,11 +82,17 @@ import {
   parseNoteNodeId,
   parseNoteOwnerEdgeId,
   parseNoteRelationEdgeId,
+  noteNodeId,
   type CanvasFlowNode,
   type FileFlowNode,
   type LinkFlowEdge,
   type NoteFlowNode,
 } from '../lib/flow';
+import {
+  layoutArrangeForest,
+  type ArrangeLayoutItem,
+  type ArrangeLayoutTree,
+} from '../lib/arrangeLayout';
 import { buildFolderTree, layoutFolderTree } from '../lib/folderLayout';
 import {
   canNodeBeParent,
@@ -166,6 +173,12 @@ interface AddDialogState {
   /** Drop point in flow coordinates; added nodes land here. */
   anchor: XYPosition;
   connection: ConnectionDraftState | null;
+}
+
+interface ArrangeNetwork {
+  roots: ArrangeLayoutTree[];
+  nodeTrees: Map<number, ArrangeLayoutTree>;
+  items: Map<string, ArrangeLayoutItem>;
 }
 
 interface TextNodeDialogState {
@@ -3063,6 +3076,301 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     }
   }
 
+  function arrangeNodeItem(node: FileFlowNode): ArrangeLayoutItem {
+    const record = node.data.record;
+    const measured = measuredSizesRef.current.get(node.id);
+    const width =
+      measured?.width ??
+      (record.nodeType === 'file' ? record.width ?? FILE_NODE_WIDTH : FILE_NODE_WIDTH);
+    const height =
+      measured?.height ??
+      (record.nodeType === 'parent'
+        ? PARENT_NODE_HEIGHT_ESTIMATE
+        : record.isText
+          ? TEXT_CONTENT_NODE_HEIGHT_ESTIMATE
+          : FILE_NODE_HEIGHT_ESTIMATE);
+    const preview =
+      record.isText ||
+      (record.nodeType === 'file' && isImageExtension(record.extension));
+    return {
+      id: node.id,
+      kind: record.isText
+        ? 'text'
+        : record.nodeType === 'parent'
+          ? 'ordinary'
+          : 'file',
+      preview,
+      width,
+      height,
+      x: node.position.x,
+      y: node.position.y,
+    };
+  }
+
+  function arrangeNoteItem(note: NoteRecord, position: XYPosition): ArrangeLayoutItem {
+    const measured = noteMeasurements.get(note.id);
+    return {
+      id: noteNodeId(note.id),
+      kind: 'note',
+      preview: true,
+      width: measured?.width ?? FILE_NODE_WIDTH,
+      height: measured?.height ?? NOTE_HEIGHT_ESTIMATE,
+      x: position.x,
+      y: position.y,
+    };
+  }
+
+  function buildArrangeNetwork(): ArrangeNetwork {
+    const nodeTrees = new Map<number, ArrangeLayoutTree>();
+    const items = new Map<string, ArrangeLayoutItem>();
+    const notePositions = new Map<number, XYPosition>();
+    for (const noteNode of noteFlowNodes) {
+      notePositions.set(noteNode.data.note.id, noteNode.position);
+    }
+    const nodeFlowById = new Map(
+      nodesRef.current.map((node) => [node.data.record.id, node]),
+    );
+
+    for (const node of nodesRef.current) {
+      const item = arrangeNodeItem(node);
+      items.set(item.id, item);
+      nodeTrees.set(node.data.record.id, { item, children: [] });
+    }
+    const noteTrees = new Map<number, ArrangeLayoutTree>();
+    for (const note of notesRef.current) {
+      const position = notePositions.get(note.id) ?? {
+        x: note.x ?? 0,
+        y: note.y ?? 0,
+      };
+      const item = arrangeNoteItem(note, position);
+      items.set(item.id, item);
+      noteTrees.set(note.id, { item, children: [] });
+    }
+
+    const roots: ArrangeLayoutTree[] = [];
+    for (const node of nodesRef.current) {
+      const record = node.data.record;
+      const tree = nodeTrees.get(record.id);
+      if (!tree) continue;
+      const parent =
+        record.parentId === null
+          ? undefined
+          : nodeFlowById.get(record.parentId)?.data.record;
+      if (parent && canNodeBeParent(parent)) {
+        nodeTrees.get(parent.id)?.children.push(tree);
+      } else {
+        roots.push(tree);
+      }
+    }
+    for (const note of notesRef.current) {
+      const tree = noteTrees.get(note.id);
+      if (!tree) continue;
+      if (note.nodeId !== null && nodeTrees.has(note.nodeId)) {
+        nodeTrees.get(note.nodeId)?.children.push(tree);
+      } else {
+        roots.push(tree);
+      }
+    }
+    return { roots, nodeTrees, items };
+  }
+
+  function arrangementBounds(items: Iterable<ArrangeLayoutItem>): SnapRect {
+    const list = [...items].map((item) => ({
+      x: item.x,
+      y: item.y,
+      width: item.width,
+      height: item.height,
+    }));
+    if (list.length === 0) return { x: 0, y: 0, width: 0, height: 0 };
+    return unionRect(list);
+  }
+
+  function applyArrangedPositions(
+    positions: Map<string, XYPosition>,
+    skipNodeIds: Set<string> = new Set(),
+  ) {
+    const changedNodes: FileFlowNode[] = [];
+    const nextNodes = nodesRef.current.map((node) => {
+      if (skipNodeIds.has(node.id)) return node;
+      const position = positions.get(node.id);
+      if (!position) return node;
+      if (
+        Math.abs(node.position.x - position.x) < 0.05 &&
+        Math.abs(node.position.y - position.y) < 0.05
+      ) {
+        return node;
+      }
+      const changed = { ...node, position: { x: position.x, y: position.y } };
+      changedNodes.push(changed);
+      return changed;
+    });
+
+    const changedNoteIds: number[] = [];
+    const nextNotes = notesRef.current.map((note) => {
+      const position = positions.get(noteNodeId(note.id));
+      if (!position) return note;
+      if (
+        note.x !== null &&
+        note.y !== null &&
+        Math.abs(note.x - position.x) < 0.05 &&
+        Math.abs(note.y - position.y) < 0.05
+      ) {
+        return note;
+      }
+      changedNoteIds.push(note.id);
+      return { ...note, x: position.x, y: position.y };
+    });
+
+    for (const node of changedNodes) {
+      pendingNodePlacementsRef.current.delete(node.id);
+    }
+    for (const noteId of changedNoteIds) {
+      pendingNoteHandlesRef.current.delete(noteId);
+    }
+    if (changedNodes.length > 0) commitNodes(nextNodes);
+    if (changedNoteIds.length > 0) commitNotes(nextNotes);
+    if (changedNodes.length > 0) void persistPositions(changedNodes);
+    if (changedNoteIds.length > 0) void persistNotePositions(changedNoteIds);
+  }
+
+  function arrangeRectsOverlap(a: SnapRect, b: SnapRect): boolean {
+    return (
+      a.x < b.x + b.width &&
+      a.x + a.width > b.x &&
+      a.y < b.y + b.height &&
+      a.y + a.height > b.y
+    );
+  }
+
+  function findArrangeOffset(
+    positions: Map<string, XYPosition>,
+    movedIds: Set<string>,
+    items: Map<string, ArrangeLayoutItem>,
+  ): { x: number; y: number } {
+    const movedRects: SnapRect[] = [];
+    for (const id of movedIds) {
+      const position = positions.get(id);
+      const item = items.get(id);
+      if (!position || !item) continue;
+      movedRects.push({
+        x: position.x,
+        y: position.y,
+        width: item.width,
+        height: item.height,
+      });
+    }
+    if (movedRects.length === 0) return { x: 0, y: 0 };
+    const group = unionRect(movedRects);
+    const obstacles = [...items.values()]
+      .filter((item) => !movedIds.has(item.id))
+      .map((item) => ({
+        x: item.x,
+        y: item.y,
+        width: item.width,
+        height: item.height,
+      }));
+    if (!obstacles.some((obstacle) => arrangeRectsOverlap(group, obstacle))) {
+      return { x: 0, y: 0 };
+    }
+
+    const gap = 24;
+    const candidates: { x: number; y: number }[] = [];
+    for (const obstacle of obstacles) {
+      candidates.push(
+        { x: 0, y: obstacle.y + obstacle.height + gap - group.y },
+        { x: 0, y: obstacle.y - gap - (group.y + group.height) },
+        { x: obstacle.x + obstacle.width + gap - group.x, y: 0 },
+        { x: obstacle.x - gap - (group.x + group.width), y: 0 },
+      );
+    }
+    if (obstacles.length > 0) {
+      const all = unionRect(obstacles);
+      candidates.push(
+        { x: 0, y: all.y + all.height + gap - group.y },
+        { x: 0, y: all.y - gap - (group.y + group.height) },
+        { x: all.x + all.width + gap - group.x, y: 0 },
+        { x: all.x - gap - (group.x + group.width), y: 0 },
+      );
+    }
+
+    let best: { x: number; y: number } | null = null;
+    for (const candidate of candidates) {
+      const rect = { ...group, x: group.x + candidate.x, y: group.y + candidate.y };
+      if (obstacles.some((obstacle) => arrangeRectsOverlap(rect, obstacle))) {
+        continue;
+      }
+      if (
+        !best ||
+        Math.hypot(candidate.x, candidate.y) < Math.hypot(best.x, best.y)
+      ) {
+        best = candidate;
+      }
+    }
+    return best ?? { x: 0, y: 0 };
+  }
+
+  function arrangeCanvas() {
+    const network = buildArrangeNetwork();
+    const result = layoutArrangeForest(network.roots);
+    if (result.positions.size === 0) {
+      toast.push('画布上没有可整理的节点');
+      return;
+    }
+    const currentBounds = arrangementBounds(network.items.values());
+    const dx =
+      currentBounds.x +
+      currentBounds.width / 2 -
+      (result.bounds.x + result.bounds.width / 2);
+    const dy =
+      currentBounds.y +
+      currentBounds.height / 2 -
+      (result.bounds.y + result.bounds.height / 2);
+    const positions = new Map<string, XYPosition>();
+    for (const [id, position] of result.positions) {
+      positions.set(id, { x: position.x + dx, y: position.y + dy });
+    }
+    applyArrangedPositions(positions);
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        void fitView({ padding: 0.25, maxZoom: 1 });
+      });
+    });
+  }
+
+  function arrangeSubtree(nodeId: string) {
+    const network = buildArrangeNetwork();
+    const tree = network.nodeTrees.get(Number(nodeId));
+    const root = nodesRef.current.find((node) => node.id === nodeId);
+    if (!tree || !root) return;
+    const result = layoutArrangeForest([tree]);
+    const rootPosition = result.positions.get(nodeId);
+    if (!rootPosition) return;
+    const dx = root.position.x - rootPosition.x;
+    const dy = root.position.y - rootPosition.y;
+    const positions = new Map<string, XYPosition>();
+    for (const [id, position] of result.positions) {
+      positions.set(id, { x: position.x + dx, y: position.y + dy });
+    }
+
+    const movedIds = new Set(positions.keys());
+    movedIds.delete(nodeId);
+    if (movedIds.size === 0) return;
+    const offset = findArrangeOffset(positions, movedIds, network.items);
+    if (offset.x !== 0 || offset.y !== 0) {
+      for (const id of movedIds) {
+        const position = positions.get(id);
+        if (position) {
+          positions.set(id, {
+            x: position.x + offset.x,
+            y: position.y + offset.y,
+          });
+        }
+      }
+      toast.push('已平移下级区域，避免与其它节点重叠');
+    }
+    applyArrangedPositions(positions, new Set([nodeId]));
+  }
+
   // ------------------------------------------------------------- preview/open
 
   async function previewNode(nodeId: string) {
@@ -3368,6 +3676,18 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           },
         });
       }
+      const canArrangeChildren =
+        nodesRef.current.some(
+          (node) => node.data.record.parentId === Number(current.nodeId),
+        ) ||
+        notesRef.current.some((note) => note.nodeId === Number(current.nodeId));
+      if (canArrangeChildren) {
+        items.push({
+          label: '整理此节点下',
+          icon: <LayoutGrid size={15} />,
+          onSelect: () => arrangeSubtree(current.nodeId),
+        });
+      }
       if (record.parentId === null) {
         items.push({
           label: '归属到父节点…',
@@ -3552,6 +3872,11 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
             onSelect: () => openStandaloneNoteEditor(current.position),
           },
         ],
+      },
+      {
+        label: '整理画布',
+        icon: <LayoutGrid size={15} />,
+        onSelect: () => arrangeCanvas(),
       },
       {
         label: '适应画布',
