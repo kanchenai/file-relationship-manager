@@ -287,6 +287,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const [selectedNoteRelationEdgeIds, setSelectedNoteRelationEdgeIds] = useState<Set<string>>(
     () => new Set(),
   );
+  const [selectedNoteId, setSelectedNoteId] = useState<number | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [connectionMenu, setConnectionMenu] = useState<ConnectionDraftState | null>(null);
   const [nodePicker, setNodePicker] = useState<ConnectionDraftState | null>(null);
@@ -488,6 +489,18 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         : [],
     [notes, selectedPreviewNode],
   );
+
+  useEffect(() => {
+    if (selectedNoteId === null) return;
+    const note = notes.find((item) => item.id === selectedNoteId);
+    if (
+      !note ||
+      (note.nodeId !== null && hiddenNodeIds.has(note.nodeId)) ||
+      nodes.some((node) => node.selected)
+    ) {
+      setSelectedNoteId(null);
+    }
+  }, [selectedNoteId, notes, hiddenNodeIds, nodes]);
 
   const parentPickerCandidates = useMemo(() => {
     if (!parentPickerNodeId) return [];
@@ -2949,11 +2962,29 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     setEditingEdgeId(edgeId);
   }
 
-  function clearSelection() {
+  function deselectRealNodes() {
     const next = nodesRef.current.map((node) =>
       node.selected ? { ...node, selected: false } : node,
     );
     commitNodes(next);
+  }
+
+  function clearSelection() {
+    setSelectedNoteId(null);
+    deselectRealNodes();
+  }
+
+  function selectNote(noteId: number | null) {
+    if (noteId === null) {
+      setSelectedNoteId(null);
+      return;
+    }
+    if (!notesRef.current.some((note) => note.id === noteId)) {
+      setSelectedNoteId(null);
+      return;
+    }
+    setSelectedNoteId(noteId);
+    deselectRealNodes();
   }
 
   function openAddDialog(tab: AddFilesTab, dropPoint?: XYPosition) {
@@ -3388,6 +3419,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     editingContentNodeId,
     editingEdgeId,
     renamingNodeId,
+    selectedNoteId,
     startEditingDescription,
     stopEditingDescription: () => setEditingNodeId(null),
     updateDescription,
@@ -3414,6 +3446,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     stopEditingEdgeLabel: () => setEditingEdgeId(null),
     updateEdgeLabel: updateLabel,
     clearSelection,
+    selectNote,
     previewNode: (nodeId) => void previewNode(nodeId),
     openNodeMenu: (nodeId, clientX, clientY) => {
       setConnectionMenu(null);

@@ -13,10 +13,11 @@ export function NoteNode({ data }: NodeProps<NoteFlowNode>) {
   const board = useBoard();
   const note = data.note;
   const ownerNodeId = note.nodeId === null ? null : String(note.nodeId);
+  const selected = board.selectedNoteId === note.id;
 
   return (
     <div
-      className="note-card node-note-card"
+      className={`note-card node-note-card ${selected ? 'is-selected' : ''}`}
       data-note-id={note.id}
       onDoubleClick={(event) => {
         event.stopPropagation();
