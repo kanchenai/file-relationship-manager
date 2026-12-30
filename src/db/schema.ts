@@ -37,7 +37,8 @@ export const SCHEMA_STATEMENTS: string[] = [
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     x REAL,
-    y REAL
+    y REAL,
+    owner_label TEXT NOT NULL DEFAULT ''
   )`,
   `CREATE TABLE IF NOT EXISTS schema_meta (
     key TEXT PRIMARY KEY,

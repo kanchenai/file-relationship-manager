@@ -51,6 +51,7 @@ import {
   updateEdgeLabel as persistEdgeLabel,
   updateNoteEdgeLabel,
   updateNoteOwner,
+  updateNoteOwnerLabel,
   updateNotePosition,
   updateNodeCollapsed,
   updateNodeDescription,
@@ -96,7 +97,7 @@ import {
   PARENT_NODE_HEIGHT_ESTIMATE,
 } from '../lib/layout';
 import { SYNTHETIC_NODE_PATH_PREFIX } from '../lib/nodeKind';
-import { computeNotePositions } from '../lib/noteLayout';
+import { computeNotePositions, NOTE_HEIGHT_ESTIMATE } from '../lib/noteLayout';
 import { noteEdgePairKey } from '../lib/noteEdges';
 import { basename, extensionOf, isPathInside } from '../lib/paths';
 import { gridPositions } from '../lib/placement';
@@ -197,6 +198,20 @@ function snapRectForNode(
   return { x: node.position.x, y: node.position.y, width, height };
 }
 
+function snapRectForNote(
+  noteId: number,
+  position: XYPosition,
+  sizes: Map<number, { width: number; height: number }>,
+): SnapRect {
+  const measured = sizes.get(noteId);
+  return {
+    x: position.x,
+    y: position.y,
+    width: measured?.width ?? FILE_NODE_WIDTH,
+    height: measured?.height ?? NOTE_HEIGHT_ESTIMATE,
+  };
+}
+
 function unionRect(rects: SnapRect[]): SnapRect {
   const left = Math.min(...rects.map((rect) => rect.x));
   const top = Math.min(...rects.map((rect) => rect.y));
@@ -229,6 +244,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const connectionMadeRef = useRef(false);
   const measuredSizesRef = useRef(new Map<string, { width: number; height: number }>());
   const activeDragIdsRef = useRef<Set<string>>(new Set());
+  const activeNoteDragIdsRef = useRef<Set<number>>(new Set());
   const deletePromptResolverRef = useRef<((choice: RemoveNodesChoice) => void) | null>(null);
 
   const [project, setProject] = useState<ProjectRecord | null>(null);
@@ -517,14 +533,31 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     const noteChanges = allChanges.filter((change) => parseNoteNodeId(change.id) !== null);
     if (noteChanges.length > 0) {
       const dimensionsToSet = new Map<number, { width: number; height: number }>();
-      const positionUpdates = new Map<number, XYPosition>();
+      const dragPositionUpdates = new Map<number, XYPosition>();
+      const otherPositionUpdates = new Map<number, XYPosition>();
+      const finalizedNoteIds = new Set<number>();
+      let hasDraggingNoteChange = false;
       for (const change of noteChanges) {
         const noteId = parseNoteNodeId(change.id);
         if (noteId === null) continue;
         if (change.type === 'dimensions' && change.dimensions) {
           dimensionsToSet.set(noteId, change.dimensions);
         } else if (change.type === 'position' && change.position) {
-          positionUpdates.set(noteId, change.position);
+          if (change.dragging === true) {
+            hasDraggingNoteChange = true;
+            dragPositionUpdates.set(noteId, change.position);
+            activeNoteDragIdsRef.current.add(noteId);
+          } else if (
+            change.dragging === false &&
+            activeNoteDragIdsRef.current.has(noteId)
+          ) {
+            // Keep the last snapped position instead of applying React Flow's
+            // raw final pointer position.
+            finalizedNoteIds.add(noteId);
+            activeNoteDragIdsRef.current.delete(noteId);
+          } else {
+            otherPositionUpdates.set(noteId, change.position);
+          }
         }
       }
       if (dimensionsToSet.size > 0) {
@@ -534,6 +567,68 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           return next;
         });
       }
+      if (hasDraggingNoteChange && dragPositionUpdates.size > 0) {
+        const moving = unionRect(
+          [...dragPositionUpdates].map(([noteId, position]) =>
+            snapRectForNote(noteId, position, noteMeasurements),
+          ),
+        );
+        const targets = [
+          ...displayNodes.map((node) => snapRectForNode(node, measuredSizesRef.current)),
+          ...noteFlowNodes
+            .filter(
+              (noteNode) =>
+                !noteNode.hidden &&
+                !activeNoteDragIdsRef.current.has(noteNode.data.note.id),
+            )
+            .map((noteNode) =>
+              snapRectForNote(
+                noteNode.data.note.id,
+                noteNode.position,
+                noteMeasurements,
+              ),
+            ),
+        ];
+        if (targets.length > 0) {
+          const result = getSnapResult(
+            moving,
+            targets,
+            SNAP_THRESHOLD_PX / Math.max(getZoom(), 0.05),
+          );
+          if (result.offsetX !== 0 || result.offsetY !== 0) {
+            for (const [noteId, position] of dragPositionUpdates) {
+              dragPositionUpdates.set(noteId, {
+                x: position.x + result.offsetX,
+                y: position.y + result.offsetY,
+              });
+            }
+          }
+          const nextGuides: SnapGuides | null =
+            result.guides.vertical === undefined && result.guides.horizontal === undefined
+              ? null
+              : {
+                  vertical: result.guides.vertical,
+                  horizontal: result.guides.horizontal,
+                };
+          setSnapGuides((current) => {
+            if (!current && !nextGuides) return current;
+            if (
+              current &&
+              nextGuides &&
+              current.vertical === nextGuides.vertical &&
+              current.horizontal === nextGuides.horizontal
+            ) {
+              return current;
+            }
+            return nextGuides;
+          });
+        } else {
+          setSnapGuides(null);
+        }
+      } else if (finalizedNoteIds.size > 0) {
+        setSnapGuides(null);
+      }
+      const positionUpdates = new Map([...otherPositionUpdates, ...dragPositionUpdates]);
       if (positionUpdates.size > 0) {
         const nextNotes = notesRef.current.map((note) => {
           const position = positionUpdates.get(note.id);
@@ -605,7 +700,21 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     const otherNodes = nextBase.filter(
       (node) => !draggedIds.has(node.id) && !hiddenIds.has(node.data.record.id),
     );
-    if (draggedNodes.length === 0 || otherNodes.length === 0) {
+    const noteTargets = noteFlowNodes
+      .filter(
+        (noteNode) =>
+          !noteNode.hidden &&
+          (noteNode.data.note.nodeId === null ||
+            !draggedIds.has(String(noteNode.data.note.nodeId))),
+      )
+      .map((noteNode) =>
+        snapRectForNote(noteNode.data.note.id, noteNode.position, noteMeasurements),
+      );
+    const otherRects = [
+      ...otherNodes.map((node) => snapRectForNode(node, measuredSizesRef.current)),
+      ...noteTargets,
+    ];
+    if (draggedNodes.length === 0 || otherRects.length === 0) {
       commitNodes(nextBase);
       setSnapGuides(null);
       return;
@@ -616,7 +725,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     );
     const result = getSnapResult(
       moving,
-      otherNodes.map((node) => snapRectForNode(node, measuredSizesRef.current)),
+      otherRects,
       SNAP_THRESHOLD_PX / Math.max(getZoom(), 0.05),
     );
     const snapped =
@@ -656,6 +765,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   function finishNodeDrag(dragged: CanvasFlowNode[]) {
     setSnapGuides(null);
     activeDragIdsRef.current.clear();
+    activeNoteDragIdsRef.current.clear();
     if (dragged.length === 0) return;
     const nodeIds = new Set(
       dragged
@@ -1027,7 +1137,21 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   function updateLabel(edgeId: string, label: string) {
     const db = dbRef.current;
     if (!db) return;
-    if (parseNoteOwnerEdgeId(edgeId) !== null) return;
+    const noteOwnerId = parseNoteOwnerEdgeId(edgeId);
+    if (noteOwnerId !== null) {
+      const note = notesRef.current.find((item) => item.id === noteOwnerId);
+      if (!note || note.nodeId === null) return;
+      commitNotes(
+        notesRef.current.map((item) =>
+          item.id === noteOwnerId ? { ...item, ownerLabel: label } : item,
+        ),
+      );
+      void updateNoteOwnerLabel(db, noteOwnerId, label).catch((error: unknown) => {
+        toast.push(`保存连线说明失败：${String(error)}`, 'error');
+      });
+      if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
+      return;
+    }
     const noteRelationId = parseNoteRelationEdgeId(edgeId);
     if (noteRelationId !== null) {
       const existing = noteEdgesRef.current.find((edge) => edge.id === noteRelationId);
@@ -1182,6 +1306,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       note.x === null || note.y === null ? noteCardPosition(noteId) : null;
     try {
       await updateNoteOwner(db, noteId, null);
+      await updateNoteOwnerLabel(db, noteId, '');
       if (materialized) await updateNotePosition(db, noteId, materialized.x, materialized.y);
     } catch (error) {
       toast.push(`解除说明所属节点失败：${String(error)}`, 'error');
@@ -1192,6 +1317,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         ? {
             ...item,
             nodeId: null,
+            ownerLabel: '',
             x: materialized ? materialized.x : item.x,
             y: materialized ? materialized.y : item.y,
           }
@@ -1232,7 +1358,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       }
       if (projectRef.current) void touchProject(db, projectRef.current.id, now);
     } catch (error) {
-      toast.push(`保存说明卡片失败：${String(error)}`, 'error');
+      toast.push(`保存详细说明节点失败：${String(error)}`, 'error');
       throw error;
     }
   }
@@ -1253,7 +1379,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     if (noteDialog?.noteId === noteId) setNoteDialog(null);
     if (noteOwnerPickerNoteId === noteId) setNoteOwnerPickerNoteId(null);
     void deleteNodeNote(db, noteId).catch((error: unknown) => {
-      toast.push(`删除说明卡片失败：${String(error)}`, 'error');
+      toast.push(`删除详细说明节点失败：${String(error)}`, 'error');
     });
     if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
   }
@@ -2469,17 +2595,22 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   }
 
   function startEditingEdgeLabel(edgeId: string) {
-    if (parseNoteOwnerEdgeId(edgeId) !== null) return;
+    const noteOwnerId = parseNoteOwnerEdgeId(edgeId);
     const noteRelationId = parseNoteRelationEdgeId(edgeId);
-    if (
-      !getHierarchyEdgeNodes(edgeId) &&
-      !(
-        noteRelationId !== null &&
-        noteEdgesRef.current.some((edge) => edge.id === noteRelationId)
-      ) &&
-      !edgesRef.current.some((edge) => edge.id === edgeId)
-    ) {
-      return;
+    if (noteOwnerId !== null) {
+      const note = notesRef.current.find((item) => item.id === noteOwnerId);
+      if (!note || note.nodeId === null) return;
+    } else {
+      if (
+        !getHierarchyEdgeNodes(edgeId) &&
+        !(
+          noteRelationId !== null &&
+          noteEdgesRef.current.some((edge) => edge.id === noteRelationId)
+        ) &&
+        !edgesRef.current.some((edge) => edge.id === edgeId)
+      ) {
+        return;
+      }
     }
     setRenamingNodeId(null);
     setEditingNodeId(null);
@@ -2586,7 +2717,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       if (!note) return [];
       const items: ContextMenuItem[] = [
         {
-          label: '编辑说明',
+          label: '编辑详细说明节点',
           icon: <Pencil size={15} />,
           onSelect: () =>
             openNoteEditor(note.nodeId === null ? null : String(note.nodeId), note.id),
@@ -2613,7 +2744,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         );
       }
       items.push({
-        label: '删除说明',
+        label: '删除详细说明节点',
         icon: <Trash2 size={15} />,
         danger: true,
         onSelect: () => removeNote(note.id),
@@ -2652,7 +2783,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           onSelect: () => startEditingDescription(current.nodeId),
         },
         {
-          label: '添加说明卡片',
+          label: '添加详细说明节点',
           icon: <StickyNote size={15} />,
           onSelect: () => openNoteEditor(current.nodeId),
         },
@@ -2700,6 +2831,11 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       if (noteOwnerId !== null) {
         if (!notesRef.current.some((note) => note.id === noteOwnerId)) return [];
         return [
+          {
+            label: '编辑连线说明',
+            icon: <Pencil size={15} />,
+            onSelect: () => startEditingEdgeLabel(current.edgeId),
+          },
           {
             label: '更改所属节点…',
             icon: <GitBranch size={15} />,
@@ -3049,7 +3185,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           />
           <div className="canvas-area" ref={canvasAreaRef}>
             <div className="canvas-hint">
-              左键拖动平移 · Shift 拖动框选 · 节点拖动自动吸附对齐 · 滚轮缩放
+              左键拖动平移 · Shift 拖动框选 · 拖动自动吸附对齐（含详细说明节点） · 滚轮缩放
             </div>
             {scanError && (
               <div className="scan-banner" role="alert">
@@ -3199,7 +3335,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         {noteOwnerPickerNoteId !== null && noteOwnerPickerNote && (
           <NodePickerDialog
             nodes={noteOwnerPickerCandidates}
-            title={`为「${noteOwnerPickerNote.title || '说明卡片'}」选择所属节点`}
+            title={`为「${noteOwnerPickerNote.title || '详细说明节点'}」选择所属节点`}
             emptyText="没有可选的节点，请先创建一个节点。"
             onPick={(nodeId) => {
               const noteId = noteOwnerPickerNoteId;

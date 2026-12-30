@@ -6,6 +6,7 @@ function note(patch: Partial<NoteRecord> & { id: number }): NoteRecord {
   return {
     projectId: 1,
     nodeId: 1,
+    ownerLabel: '',
     title: '',
     content: { version: 1, kind: 'text', text: '' },
     sortOrder: patch.id,

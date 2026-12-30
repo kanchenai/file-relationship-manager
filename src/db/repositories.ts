@@ -58,6 +58,7 @@ interface NoteRow {
   id: number;
   projectId: number;
   nodeId: number | null;
+  ownerLabel: string;
   title: string;
   contentJson: string;
   sortOrder: number;
@@ -162,6 +163,7 @@ function mapNote(row: NoteRow): NoteRecord {
     id: Number(row.id),
     projectId: Number(row.projectId),
     nodeId: row.nodeId === null || row.nodeId === undefined ? null : Number(row.nodeId),
+    ownerLabel: row.ownerLabel ?? '',
     title: row.title,
     content: parseNoteContent(row.contentJson),
     sortOrder: Number(row.sortOrder),
@@ -494,7 +496,7 @@ export interface NewNoteInput {
 
 export async function getNodeNote(db: SqlDb, id: number): Promise<NoteRecord | null> {
   const rows = await db.select<NoteRow[]>(
-    `SELECT id, project_id AS projectId, node_id AS nodeId, title,
+    `SELECT id, project_id AS projectId, node_id AS nodeId, owner_label AS ownerLabel, title,
             content_json AS contentJson, sort_order AS sortOrder,
             created_at AS createdAt, updated_at AS updatedAt, x, y
      FROM node_notes WHERE id = $1`,
@@ -505,7 +507,7 @@ export async function getNodeNote(db: SqlDb, id: number): Promise<NoteRecord | n
 
 export async function listNotes(db: SqlDb, projectId: number): Promise<NoteRecord[]> {
   const rows = await db.select<NoteRow[]>(
-    `SELECT id, project_id AS projectId, node_id AS nodeId, title,
+    `SELECT id, project_id AS projectId, node_id AS nodeId, owner_label AS ownerLabel, title,
             content_json AS contentJson, sort_order AS sortOrder,
             created_at AS createdAt, updated_at AS updatedAt, x, y
      FROM node_notes
@@ -578,6 +580,14 @@ export async function updateNoteOwner(
   nodeId: number | null,
 ): Promise<void> {
   await db.execute('UPDATE node_notes SET node_id = $1 WHERE id = $2', [nodeId, id]);
+}
+
+export async function updateNoteOwnerLabel(
+  db: SqlDb,
+  id: number,
+  ownerLabel: string,
+): Promise<void> {
+  await db.execute('UPDATE node_notes SET owner_label = $1 WHERE id = $2', [ownerLabel, id]);
 }
 
 export async function updateNotePosition(

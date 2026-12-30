@@ -1,6 +1,7 @@
-import { Plus, X } from 'lucide-react';
+import { GripVertical, Plus, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { moveNoteStepBy, moveNoteStepTo } from '../lib/noteSteps';
 import type { NoteContent, NoteRecord, NoteStep } from '../lib/types';
 
 interface NoteEditorDialogProps {
@@ -29,6 +30,8 @@ export function NoteEditorDialog({ nodeName, note, onSave, onClose }: NoteEditor
   const [text, setText] = useState(note?.content.kind === 'text' ? note.content.text : '');
   const [steps, setSteps] = useState<NoteStep[]>(() => initialSteps(note));
   const [saving, setSaving] = useState(false);
+  const [dragStepId, setDragStepId] = useState<string | null>(null);
+  const [dragOverStepId, setDragOverStepId] = useState<string | null>(null);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -68,6 +71,19 @@ export function NoteEditorDialog({ nodeName, note, onSave, onClose }: NoteEditor
     setSteps((current) => current.filter((step) => step.id !== stepId));
   };
 
+  const reorderSteps = (sourceId: string, targetId: string) => {
+    setSteps((current) => moveNoteStepTo(current, sourceId, targetId));
+  };
+
+  const moveStepBy = (stepId: string, offset: -1 | 1) => {
+    setSteps((current) => moveNoteStepBy(current, stepId, offset));
+  };
+
+  const clearStepDrag = () => {
+    setDragStepId(null);
+    setDragOverStepId(null);
+  };
+
   return createPortal(
     <div className="modal-backdrop" onMouseDown={() => !saving && onClose()}>
       <div
@@ -75,7 +91,7 @@ export function NoteEditorDialog({ nodeName, note, onSave, onClose }: NoteEditor
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="modal-header">
-          <h2>{note ? '编辑说明卡片' : '添加说明卡片'} · {nodeName}</h2>
+          <h2>{note ? '编辑详细说明节点' : '添加详细说明节点'} · {nodeName}</h2>
           <button
             className="icon-btn"
             onClick={onClose}
@@ -130,7 +146,54 @@ export function NoteEditorDialog({ nodeName, note, onSave, onClose }: NoteEditor
           ) : (
             <div className="note-steps-editor">
               {steps.map((step, index) => (
-                <div className="note-step-row" key={step.id}>
+                <div
+                  className={`note-step-row ${
+                    dragStepId === step.id ? 'is-dragging' : ''
+                  } ${
+                    dragOverStepId === step.id && dragStepId !== step.id
+                      ? 'is-drop-target'
+                      : ''
+                  }`}
+                  data-step-id={step.id}
+                  key={step.id}
+                  onDragOver={(event) => {
+                    if (!dragStepId) return;
+                    event.preventDefault();
+                    event.dataTransfer.dropEffect = 'move';
+                    setDragOverStepId(step.id);
+                  }}
+                  onDrop={(event) => {
+                    if (!dragStepId) return;
+                    event.preventDefault();
+                    reorderSteps(dragStepId, step.id);
+                    clearStepDrag();
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="note-step-drag-handle"
+                    draggable={!saving}
+                    title="拖动调整步骤顺序（也可按 ↑/↓）"
+                    aria-label={`拖动调整第 ${index + 1} 步的顺序`}
+                    onDragStart={(event) => {
+                      setDragStepId(step.id);
+                      setDragOverStepId(step.id);
+                      event.dataTransfer.effectAllowed = 'move';
+                      event.dataTransfer.setData('text/plain', step.id);
+                    }}
+                    onDragEnd={clearStepDrag}
+                    onKeyDown={(event) => {
+                      if (event.key === 'ArrowUp') {
+                        event.preventDefault();
+                        moveStepBy(step.id, -1);
+                      } else if (event.key === 'ArrowDown') {
+                        event.preventDefault();
+                        moveStepBy(step.id, 1);
+                      }
+                    }}
+                  >
+                    <GripVertical size={14} />
+                  </button>
                   <span className="note-step-index">{index + 1}</span>
                   <input
                     value={step.text}

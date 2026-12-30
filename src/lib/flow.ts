@@ -104,7 +104,7 @@ export function toNoteOwnerEdge(owner: FileFlowNode, note: NoteFlowNode): LinkFl
     targetHandle: noteToRight ? 'left' : 'right',
     type: 'link',
     className: 'hierarchy-edge note-owner-edge',
-    data: { label: '', kind: 'noteOwner' },
+    data: { label: note.data.note.ownerLabel, kind: 'noteOwner' },
     selectable: true,
     deletable: true,
     focusable: true,

@@ -1656,6 +1656,46 @@ body.is-dragging-file * {
   gap: 8px;
 }
 
+.note-step-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.note-step-row.is-dragging {
+  opacity: 0.45;
+}
+
+.note-step-row.is-drop-target {
+  outline: 1px dashed var(--accent);
+  outline-offset: 3px;
+  border-radius: 8px;
+}
+
+.note-step-drag-handle {
+  flex-shrink: 0;
+  width: 20px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #6f8aaa;
+  cursor: grab;
+}
+
+.note-step-drag-handle:hover {
+  border-color: var(--border-strong);
+  background: rgba(56, 189, 248, 0.08);
+  color: #cbe8ff;
+}
+
+.note-step-drag-handle:active {
+  cursor: grabbing;
+}
+
 .note-step-index {
   width: 18px;
   flex-shrink: 0;

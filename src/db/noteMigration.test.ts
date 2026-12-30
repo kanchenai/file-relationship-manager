@@ -56,11 +56,14 @@ describe('note canvas migration', () => {
     expect(byName.has('project_id')).toBe(true);
     expect(byName.has('x')).toBe(true);
     expect(byName.has('y')).toBe(true);
+    expect(byName.has('owner_label')).toBe(true);
 
-    const notes = await db.select<Array<{ id: number; projectId: number; nodeId: number; x: number | null }>>(
-      'SELECT id, project_id AS projectId, node_id AS nodeId, x FROM node_notes',
+    const notes = await db.select<
+      Array<{ id: number; projectId: number; nodeId: number; x: number | null; ownerLabel: string }>
+    >(
+      'SELECT id, project_id AS projectId, node_id AS nodeId, x, owner_label AS ownerLabel FROM node_notes',
     );
-    expect(notes).toEqual([{ id: 1, projectId: 1, nodeId: 10, x: null }]);
+    expect(notes).toEqual([{ id: 1, projectId: 1, nodeId: 10, x: null, ownerLabel: '' }]);
 
     // A second open on an already-migrated database is a no-op.
     await migrateNoteCanvasSchema(db);

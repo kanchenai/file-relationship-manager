@@ -64,6 +64,7 @@ function note(partial: Partial<NoteRecord> & { id: number }): NoteRecord {
   return {
     projectId: 1,
     nodeId: null,
+    ownerLabel: '',
     title: '',
     content: { version: 1, kind: 'text', text: '' },
     sortOrder: 0,
@@ -79,7 +80,7 @@ describe('note connectors', () => {
   it('builds stable note node ids and parses owner/relation edges', () => {
     const owner = toFlowNode(node({ id: 1, nodeType: 'parent' }));
     const noteNode = toNoteFlowNode(
-      note({ id: 7, nodeId: 1, title: '说明', x: 40, y: 80 }),
+      note({ id: 7, nodeId: 1, ownerLabel: '属于一', title: '说明', x: 40, y: 80 }),
       { x: 40, y: 80 },
       false,
     );
@@ -95,7 +96,7 @@ describe('note connectors', () => {
     expect(parseNoteNodeId(noteNodeId(7))).toBe(7);
 
     const ownerEdge = toNoteOwnerEdge(owner, noteNode);
-    expect(ownerEdge.data).toEqual({ kind: 'noteOwner', label: '' });
+    expect(ownerEdge.data).toEqual({ kind: 'noteOwner', label: '属于一' });
     expect(ownerEdge.className).toContain('note-owner-edge');
     expect(parseNoteOwnerEdgeId(ownerEdge.id)).toBe(7);
 

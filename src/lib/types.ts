@@ -68,6 +68,7 @@ export interface NoteRecord {
   projectId: number;
   /** Owner node; null when the note is detached and floats on the canvas. */
   nodeId: number | null;
+  ownerLabel: string;
   title: string;
   content: NoteContent;
   sortOrder: number;

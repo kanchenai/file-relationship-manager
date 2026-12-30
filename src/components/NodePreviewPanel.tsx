@@ -24,7 +24,7 @@ interface TextFilePreview {
 /**
  * Right-side inspector for the selected node. File/image nodes preview their
  * content and text nodes show a compact summary; both expose the node's short
- * description and detailed note cards.
+ * description and detailed note nodes.
  */
 export function NodePreviewPanel({
   node,
@@ -166,7 +166,7 @@ export function NodePreviewPanel({
               onClick={() => board.openNoteEditor(node.id)}
             >
               <Plus size={13} />
-              新增说明
+              新增详细说明节点
             </button>
           </div>
           <div className="node-preview-notes">
@@ -176,7 +176,7 @@ export function NodePreviewPanel({
                 className="node-preview-note-empty"
                 onClick={() => board.openNoteEditor(node.id)}
               >
-                <span className="note-card-label">说明</span>
+                <span className="note-card-label">详细说明节点</span>
                 <span className="node-preview-note-empty-text">暂无详细说明，点击新增</span>
               </button>
             ) : (
@@ -395,13 +395,13 @@ function PreviewNoteCard({ nodeId, note }: { nodeId: string; note: NoteRecord })
       }}
     >
       <div className="note-card-head">
-        <span className="note-card-label">说明</span>
+        <span className="note-card-label">详细说明节点</span>
         {note.title && <span className="note-card-title">{note.title}</span>}
         <span className="note-card-actions">
           <button
             type="button"
             className="icon-btn tiny"
-            title="编辑说明卡片"
+            title="编辑详细说明节点"
             onClick={(event) => {
               event.stopPropagation();
               board.openNoteEditor(nodeId, note.id);
@@ -412,7 +412,7 @@ function PreviewNoteCard({ nodeId, note }: { nodeId: string; note: NoteRecord })
           <button
             type="button"
             className="icon-btn tiny danger"
-            title="删除说明卡片"
+            title="删除详细说明节点"
             onClick={(event) => {
               event.stopPropagation();
               board.removeNote(note.id);

@@ -28,6 +28,7 @@ import {
   updateNodeNote,
   updateNoteEdgeLabel,
   updateNoteOwner,
+  updateNoteOwnerLabel,
   updateNotePosition,
 } from './repositories';
 import type { SqlDb } from './types';
@@ -514,6 +515,13 @@ describe('node note repositories', () => {
       nodeId: null,
       x: 40,
       y: 80,
+      ownerLabel: '',
+    });
+    await updateNoteOwnerLabel(db, note.id, '挂在节点上');
+    await updateNoteOwner(db, note.id, node.id);
+    expect((await listNotes(db, project.id))[0]).toMatchObject({
+      nodeId: node.id,
+      ownerLabel: '挂在节点上',
     });
   });
 

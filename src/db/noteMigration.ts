@@ -19,6 +19,7 @@ export async function migrateNoteCanvasSchema(db: SqlDb): Promise<void> {
     !names.has('project_id') ||
     !names.has('x') ||
     !names.has('y') ||
+    !names.has('owner_label') ||
     ownerColumn?.notnull === 1;
   if (!needsRebuild) return;
 
@@ -27,6 +28,7 @@ export async function migrateNoteCanvasSchema(db: SqlDb): Promise<void> {
     : 'node.project_id';
   const xExpr = names.has('x') ? 'n.x' : 'NULL';
   const yExpr = names.has('y') ? 'n.y' : 'NULL';
+  const ownerLabelExpr = names.has('owner_label') ? 'n.owner_label' : "''";
 
   await db.execute('BEGIN IMMEDIATE');
   try {
@@ -42,14 +44,16 @@ export async function migrateNoteCanvasSchema(db: SqlDb): Promise<void> {
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
         x REAL,
-        y REAL
+        y REAL,
+        owner_label TEXT NOT NULL DEFAULT ''
       )`,
     );
     await db.execute(
       `INSERT INTO node_notes_migrated
-         (id, project_id, node_id, title, content_json, sort_order, created_at, updated_at, x, y)
+         (id, project_id, node_id, title, content_json, sort_order, created_at, updated_at,
+          x, y, owner_label)
        SELECT n.id, ${projectExpr}, n.node_id, n.title, n.content_json, n.sort_order,
-              n.created_at, n.updated_at, ${xExpr}, ${yExpr}
+              n.created_at, n.updated_at, ${xExpr}, ${yExpr}, ${ownerLabelExpr}
        FROM node_notes n
        LEFT JOIN nodes node ON node.id = n.node_id`,
     );
