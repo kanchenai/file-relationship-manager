@@ -91,7 +91,10 @@ export function NoteEditorDialog({ nodeName, note, onSave, onClose }: NoteEditor
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="modal-header">
-          <h2>{note ? '编辑详细说明节点' : '添加详细说明节点'} · {nodeName}</h2>
+          <h2>
+            {note ? '编辑详细说明节点' : '添加详细说明节点'}
+            {nodeName ? ` · ${nodeName}` : ''}
+          </h2>
           <button
             className="icon-btn"
             onClick={onClose}

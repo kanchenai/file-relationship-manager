@@ -293,6 +293,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const [noteDialog, setNoteDialog] = useState<{
     nodeId: string | null;
     noteId: number | null;
+    anchor: XYPosition | null;
   } | null>(null);
   const [deletePrompt, setDeletePrompt] = useState<DeletePromptState | null>(null);
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
@@ -1247,7 +1248,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     if (noteId === undefined) {
       if (!nodeId || !nodesRef.current.some((item) => item.id === nodeId)) return;
       setMenu(null);
-      setNoteDialog({ nodeId, noteId: null });
+      setNoteDialog({ nodeId, noteId: null, anchor: null });
       return;
     }
     const note = notesRef.current.find((item) => item.id === noteId);
@@ -1256,7 +1257,15 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     setNoteDialog({
       nodeId: note.nodeId === null ? null : String(note.nodeId),
       noteId,
+      anchor: null,
     });
+  }
+
+  function openStandaloneNoteEditor(point: XYPosition) {
+    setMenu(null);
+    setConnectionMenu(null);
+    setNodePicker(null);
+    setNoteDialog({ nodeId: null, noteId: null, anchor: point });
   }
 
   function noteHasRelationToNode(noteId: number, nodeId: number): boolean {
@@ -1364,13 +1373,25 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         );
       } else {
         const currentProject = projectRef.current;
-        if (!noteDialog.nodeId || !currentProject) throw new Error('说明编辑窗口已失效');
+        if (!currentProject) throw new Error('说明编辑窗口已失效');
+        const nodeId = noteDialog.nodeId === null ? null : Number(noteDialog.nodeId);
+        if (nodeId === null && !noteDialog.anchor) {
+          throw new Error('说明创建位置已失效');
+        }
         const created = await insertNodeNote(db, {
           projectId: currentProject.id,
-          nodeId: Number(noteDialog.nodeId),
+          nodeId,
           title,
           content,
           now,
+          x:
+            nodeId === null && noteDialog.anchor
+              ? noteDialog.anchor.x - FILE_NODE_WIDTH / 2
+              : null,
+          y:
+            nodeId === null && noteDialog.anchor
+              ? noteDialog.anchor.y - NOTE_HEIGHT_ESTIMATE / 2
+              : null,
         });
         commitNotes([...notesRef.current, created]);
       }
@@ -3023,6 +3044,11 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
             icon: <FileSearch size={15} />,
             onSelect: () => openAddDialog('project', current.position),
           },
+          {
+            label: '详细说明节点',
+            icon: <StickyNote size={15} />,
+            onSelect: () => openStandaloneNoteEditor(current.position),
+          },
         ],
       },
       {
@@ -3421,7 +3447,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
 
         {noteDialog && (
           <NoteEditorDialog
-            nodeName={noteDialogNode?.data.record.name ?? '未归属'}
+            nodeName={noteDialogNode?.data.record.name ?? ''}
             note={noteDialogNote}
             onSave={saveNote}
             onClose={() => setNoteDialog(null)}
