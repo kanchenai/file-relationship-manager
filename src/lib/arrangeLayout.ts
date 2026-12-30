@@ -1,13 +1,12 @@
 /**
  * Layout engine for the "整理" command.
  *
- * The default hierarchy is arranged top-to-bottom. A child with a recorded
- * parent-side connection is kept on that side of its parent below it; left
- * groups sit to the left and right groups sit to the right. Children without a
- * side keep the legacy centered layout. Rows of preview nodes (images, text
- * content and notes) are allowed to wrap into a compact local grid instead of
- * forming one very wide row. The opposite direction is supported for callers
- * that want a left-to-right tree.
+ * Each parent keeps its children on the side of the connection: left groups
+ * sit to the left and right groups sit to the right, and each group runs from
+ * top to bottom with the parent vertically centred on it. Children without a
+ * recorded side keep the legacy centred layout. Rows of preview nodes (images,
+ * text content and notes) are allowed to wrap into a compact local grid instead
+ * of forming one very tall column.
  */
 
 export type ArrangeLayoutKind = 'ordinary' | 'file' | 'text' | 'note';
@@ -79,12 +78,13 @@ interface TopDownGroup {
   sections: Section[];
   width: number;
   height: number;
+  direction: ArrangeLayoutDirection;
 }
 
 interface TopDownLayout {
   nodeX: number;
-  childrenY: number;
-  groups: { group: TopDownGroup; x: number }[];
+  nodeY: number;
+  groups: { group: TopDownGroup; x: number; y: number }[];
 }
 
 interface MeasuredTree {
@@ -235,15 +235,15 @@ function stackSections(
 function measureTopDownGroup(
   measuredChildren: MeasuredTree[],
   options: Required<ArrangeLayoutOptions>,
+  direction: ArrangeLayoutDirection,
 ): TopDownGroup | null {
   if (measuredChildren.length === 0) return null;
-  const sections = buildSections(measuredChildren, options);
-  const stacked = stackSections(
-    sections,
-    options.siblingGap,
-    'top-to-bottom',
+  const measured = [...measuredChildren].sort((a, b) =>
+    compareTrees(a.tree, b.tree, direction),
   );
-  return { sections, ...stacked };
+  const sections = buildSections(measured, options);
+  const stacked = stackSections(sections, options.siblingGap, direction);
+  return { sections, ...stacked, direction };
 }
 
 function measureTree(
@@ -255,6 +255,59 @@ function measureTree(
     .map((child) => measureTree(child, options));
 
   if (options.direction === 'top-to-bottom') {
+    const allChildrenHaveSides =
+      measuredChildren.length > 0 &&
+      measuredChildren.every((child) => child.tree.side !== undefined);
+    if (allChildrenHaveSides) {
+      const left = measureTopDownGroup(
+        measuredChildren.filter((child) => child.tree.side === 'left'),
+        options,
+        'left-to-right',
+      );
+      const right = measureTopDownGroup(
+        measuredChildren.filter((child) => child.tree.side === 'right'),
+        options,
+        'left-to-right',
+      );
+      const width = tree.item.width;
+      const height = tree.item.height;
+      const gap = options.siblingGap;
+      const nodeX = left ? left.width + gap : 0;
+      const rightX = right ? nodeX + width + gap : null;
+      const blockWidth =
+        nodeX + width + (right ? gap + right.width : 0);
+      const blockHeight = Math.max(
+        height,
+        left?.height ?? 0,
+        right?.height ?? 0,
+      );
+      const nodeY = (blockHeight - height) / 2;
+      const topDownGroups: { group: TopDownGroup; x: number; y: number }[] = [];
+      if (left) {
+        topDownGroups.push({
+          group: left,
+          x: 0,
+          y: (blockHeight - left.height) / 2,
+        });
+      }
+      if (right && rightX !== null) {
+        topDownGroups.push({
+          group: right,
+          x: rightX,
+          y: (blockHeight - right.height) / 2,
+        });
+      }
+      return {
+        tree,
+        width: blockWidth,
+        height: blockHeight,
+        childrenWidth: 0,
+        childrenHeight: blockHeight,
+        sections: [],
+        topDown: { nodeX, nodeY, groups: topDownGroups },
+      };
+    }
+
     const groups: Record<'left' | 'center' | 'right', MeasuredTree[]> = {
       left: [],
       center: [],
@@ -263,9 +316,9 @@ function measureTree(
     for (const child of measuredChildren) {
       groups[child.tree.side ?? 'center'].push(child);
     }
-    const left = measureTopDownGroup(groups.left, options);
-    const center = measureTopDownGroup(groups.center, options);
-    const right = measureTopDownGroup(groups.right, options);
+    const left = measureTopDownGroup(groups.left, options, 'top-to-bottom');
+    const center = measureTopDownGroup(groups.center, options, 'top-to-bottom');
+    const right = measureTopDownGroup(groups.right, options, 'top-to-bottom');
     const width = tree.item.width;
     const height = tree.item.height;
     const gap = options.siblingGap;
@@ -303,13 +356,27 @@ function measureTree(
       right?.height ?? 0,
     );
     const hasGroups = left !== null || center !== null || right !== null;
-    const topDownGroups: { group: TopDownGroup; x: number }[] = [];
-    if (left && leftX !== null) topDownGroups.push({ group: left, x: leftX - minX });
+    const topDownGroups: { group: TopDownGroup; x: number; y: number }[] = [];
+    if (left && leftX !== null) {
+      topDownGroups.push({
+        group: left,
+        x: leftX - minX,
+        y: height + options.levelGap,
+      });
+    }
     if (center && centerX !== null) {
-      topDownGroups.push({ group: center, x: centerX - minX });
+      topDownGroups.push({
+        group: center,
+        x: centerX - minX,
+        y: height + options.levelGap,
+      });
     }
     if (right && rightX !== null) {
-      topDownGroups.push({ group: right, x: rightX - minX });
+      topDownGroups.push({
+        group: right,
+        x: rightX - minX,
+        y: height + options.levelGap,
+      });
     }
 
     return {
@@ -322,7 +389,7 @@ function measureTree(
       sections: [],
       topDown: {
         nodeX: -minX,
-        childrenY: height + options.levelGap,
+        nodeY: 0,
         groups: topDownGroups,
       },
     };
@@ -363,27 +430,45 @@ function placeMeasured(
     const layout = measured.topDown;
     if (!layout) return;
     const nodeX = originX + layout.nodeX;
-    const nodeY = originY;
+    const nodeY = originY + layout.nodeY;
     positions.set(item.id, { x: nodeX, y: nodeY });
     bounds.left = Math.min(bounds.left, nodeX);
     bounds.top = Math.min(bounds.top, nodeY);
     bounds.right = Math.max(bounds.right, nodeX + item.width);
     bounds.bottom = Math.max(bounds.bottom, nodeY + item.height);
-    for (const { group, x } of layout.groups) {
-      const groupY = originY + layout.childrenY;
-      let cursorX = originX + x;
-      for (const section of group.sections) {
-        for (const block of section.blocks) {
-          placeMeasured(
-            block.measured,
-            cursorX + block.x,
-            groupY + block.y,
-            positions,
-            bounds,
-            options,
-          );
+    for (const { group, x, y } of layout.groups) {
+      const groupX = originX + x;
+      const groupY = originY + y;
+      if (group.direction === 'left-to-right') {
+        let cursorY = groupY;
+        for (const section of group.sections) {
+          for (const block of section.blocks) {
+            placeMeasured(
+              block.measured,
+              groupX + block.x,
+              cursorY + block.y,
+              positions,
+              bounds,
+              options,
+            );
+          }
+          cursorY += section.height + options.siblingGap;
         }
-        cursorX += section.width + options.siblingGap;
+      } else {
+        let cursorX = groupX;
+        for (const section of group.sections) {
+          for (const block of section.blocks) {
+            placeMeasured(
+              block.measured,
+              cursorX + block.x,
+              groupY + block.y,
+              positions,
+              bounds,
+              options,
+            );
+          }
+          cursorX += section.width + options.siblingGap;
+        }
       }
     }
     return;
