@@ -1384,12 +1384,40 @@ body.is-dragging-file * {
   background: rgba(56, 189, 248, 0.13);
 }
 
+.context-menu-item.is-open {
+  background: rgba(56, 189, 248, 0.13);
+}
+
 .context-menu-item.danger {
   color: #fca5a5;
 }
 
 .context-menu-item.danger:hover {
   background: rgba(248, 113, 113, 0.14);
+}
+
+.context-menu-row {
+  position: relative;
+}
+
+.context-menu-chevron {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.context-menu-submenu {
+  position: absolute;
+  top: 0;
+  left: calc(100% - 1px);
+  min-width: 180px;
+  max-height: calc(100vh - 24px);
+  overflow: auto;
+}
+
+.context-menu-submenu.is-left {
+  right: calc(100% - 1px);
+  left: auto;
 }
 
 /* ------------------------------------------------------------------ modal */

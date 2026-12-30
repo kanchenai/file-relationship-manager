@@ -1,12 +1,14 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { ChevronRight } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
 export interface ContextMenuItem {
   label: string;
   icon?: ReactNode;
-  onSelect(): void;
+  onSelect?(): void;
   danger?: boolean;
   disabled?: boolean;
+  submenu?: ContextMenuItem[];
 }
 
 interface ContextMenuProps {
@@ -18,6 +20,7 @@ interface ContextMenuProps {
 
 export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
+  const [openSubmenu, setOpenSubmenu] = useState<string | null>(null);
 
   useEffect(() => {
     const onPointerDown = (event: PointerEvent) => {
@@ -41,7 +44,74 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
   }, [onClose]);
 
   const left = Math.min(x, window.innerWidth - 190);
-  const top = Math.min(y, window.innerHeight - items.length * 36 - 12);
+  const maxSubmenuItems = Math.max(
+    0,
+    ...items.map((item) => item.submenu?.length ?? 0),
+  );
+  const top = Math.min(
+    y,
+    window.innerHeight - (items.length + maxSubmenuItems) * 36 - 12,
+  );
+  const submenuToLeft = left + 380 > window.innerWidth;
+
+  const renderItems = (menuItems: ContextMenuItem[]) =>
+    menuItems.map((item, index) => {
+      const key = `${item.label}-${index}`;
+      if (item.submenu && item.submenu.length > 0) {
+        const isOpen = openSubmenu === item.label;
+        return (
+          <div
+            key={key}
+            className="context-menu-row"
+            onMouseEnter={() => setOpenSubmenu(item.label)}
+            onMouseLeave={() =>
+              setOpenSubmenu((current) => (current === item.label ? null : current))
+            }
+          >
+            <button
+              className={`context-menu-item ${item.danger ? 'danger' : ''} ${
+                isOpen ? 'is-open' : ''
+              }`}
+              disabled={item.disabled}
+              aria-haspopup="menu"
+              aria-expanded={isOpen}
+              onClick={(event) => {
+                event.stopPropagation();
+                setOpenSubmenu(item.label);
+              }}
+            >
+              {item.icon}
+              <span>{item.label}</span>
+              <ChevronRight size={14} className="context-menu-chevron" />
+            </button>
+            {isOpen && (
+              <div
+                className={`context-menu context-menu-submenu ${
+                  submenuToLeft ? 'is-left' : ''
+                }`}
+                role="menu"
+              >
+                {renderItems(item.submenu)}
+              </div>
+            )}
+          </div>
+        );
+      }
+      return (
+        <button
+          key={key}
+          className={`context-menu-item ${item.danger ? 'danger' : ''}`}
+          disabled={item.disabled}
+          onClick={() => {
+            onClose();
+            item.onSelect?.();
+          }}
+        >
+          {item.icon}
+          <span>{item.label}</span>
+        </button>
+      );
+    });
 
   return createPortal(
     <div
@@ -51,20 +121,7 @@ export function ContextMenu({ x, y, items, onClose }: ContextMenuProps) {
       onMouseDown={(event) => event.stopPropagation()}
       onContextMenu={(event) => event.preventDefault()}
     >
-      {items.map((item) => (
-        <button
-          key={item.label}
-          className={`context-menu-item ${item.danger ? 'danger' : ''}`}
-          disabled={item.disabled}
-          onClick={() => {
-            onClose();
-            item.onSelect();
-          }}
-        >
-          {item.icon}
-          <span>{item.label}</span>
-        </button>
-      ))}
+      {renderItems(items)}
     </div>,
     document.body,
   );

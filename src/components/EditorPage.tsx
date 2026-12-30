@@ -3005,24 +3005,25 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     }
     return [
       {
-        label: '新建普通节点',
-        icon: <Box size={15} />,
-        onSelect: () => void createManualNode(current.position),
-      },
-      {
-        label: '新建文本节点…',
-        icon: <FileText size={15} />,
-        onSelect: () => openTextNodeDialog(current.position),
-      },
-      {
-        label: '添加项目文件…',
-        icon: <FileSearch size={15} />,
-        onSelect: () => openAddDialog('project', current.position),
-      },
-      {
-        label: '添加外部文件…',
-        icon: <FolderOpen size={15} />,
-        onSelect: () => openAddDialog('external', current.position),
+        label: '新增节点',
+        icon: <Plus size={15} />,
+        submenu: [
+          {
+            label: '普通节点',
+            icon: <Box size={15} />,
+            onSelect: () => void createManualNode(current.position),
+          },
+          {
+            label: '文本节点…',
+            icon: <FileText size={15} />,
+            onSelect: () => openTextNodeDialog(current.position),
+          },
+          {
+            label: '文件节点…',
+            icon: <FileSearch size={15} />,
+            onSelect: () => openAddDialog('project', current.position),
+          },
+        ],
       },
       {
         label: '适应画布',
