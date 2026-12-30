@@ -92,12 +92,14 @@ describe('note connectors', () => {
       note({ id: 7, nodeId: 1, ownerLabel: '属于一', title: '说明', x: 40, y: 80 }),
       { x: 40, y: 80 },
       false,
+      true,
     );
     expect(noteNode).toMatchObject({
       id: 'note:7',
       type: 'note',
       draggable: true,
-      selectable: false,
+      selected: true,
+      selectable: true,
       hidden: false,
       position: { x: 40, y: 80 },
       data: { note: { id: 7 } },

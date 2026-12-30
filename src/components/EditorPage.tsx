@@ -287,7 +287,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const [selectedNoteRelationEdgeIds, setSelectedNoteRelationEdgeIds] = useState<Set<string>>(
     () => new Set(),
   );
-  const [selectedNoteId, setSelectedNoteId] = useState<number | null>(null);
+  const [selectedNoteIds, setSelectedNoteIds] = useState<Set<number>>(() => new Set());
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [connectionMenu, setConnectionMenu] = useState<ConnectionDraftState | null>(null);
   const [nodePicker, setNodePicker] = useState<ConnectionDraftState | null>(null);
@@ -391,11 +391,16 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     const positions = computeNotePositions(notes, owners, noteHeights);
     return notes.map((note) => {
       const hidden = note.nodeId !== null && hiddenNodeIds.has(note.nodeId);
-      const node = toNoteFlowNode(note, positions.get(note.id) ?? { x: 0, y: 0 }, hidden);
+      const node = toNoteFlowNode(
+        note,
+        positions.get(note.id) ?? { x: 0, y: 0 },
+        hidden,
+        selectedNoteIds.has(note.id),
+      );
       const measured = noteMeasurements.get(note.id);
       return measured ? { ...node, measured } : node;
     });
-  }, [nodes, notes, hiddenNodeIds, noteMeasurements]);
+  }, [nodes, notes, hiddenNodeIds, noteMeasurements, selectedNoteIds]);
 
   const visibleNoteFlowNodes = useMemo(
     () => noteFlowNodes.filter((node) => !node.hidden),
@@ -478,9 +483,10 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   }, [displayEdges]);
 
   const selectedPreviewNode = useMemo(() => {
+    if (selectedNoteIds.size > 0) return null;
     const selected = displayNodes.filter((node) => node.selected);
     return selected.length === 1 ? selected[0] : null;
-  }, [displayNodes]);
+  }, [displayNodes, selectedNoteIds]);
 
   const selectedPreviewNotes = useMemo(
     () =>
@@ -491,16 +497,22 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   );
 
   useEffect(() => {
-    if (selectedNoteId === null) return;
-    const note = notes.find((item) => item.id === selectedNoteId);
-    if (
-      !note ||
-      (note.nodeId !== null && hiddenNodeIds.has(note.nodeId)) ||
-      nodes.some((node) => node.selected)
-    ) {
-      setSelectedNoteId(null);
-    }
-  }, [selectedNoteId, notes, hiddenNodeIds, nodes]);
+    setSelectedNoteIds((previous) => {
+      if (previous.size === 0) return previous;
+      const visible = new Set(
+        notes
+          .filter((note) => note.nodeId === null || !hiddenNodeIds.has(note.nodeId))
+          .map((note) => note.id),
+      );
+      let changed = false;
+      const next = new Set<number>();
+      for (const noteId of previous) {
+        if (visible.has(noteId)) next.add(noteId);
+        else changed = true;
+      }
+      return changed ? next : previous;
+    });
+  }, [notes, hiddenNodeIds]);
 
   const parentPickerCandidates = useMemo(() => {
     if (!parentPickerNodeId) return [];
@@ -562,6 +574,26 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     const allChanges = changes.toArray();
     const noteChanges = allChanges.filter((change) => parseNoteNodeId(change.id) !== null);
     if (noteChanges.length > 0) {
+      const noteSelectChanges = noteChanges.filter((change) => change.type === 'select');
+      if (noteSelectChanges.length > 0) {
+        setSelectedNoteIds((previous) => {
+          let next: Set<number> | null = null;
+          for (const change of noteSelectChanges) {
+            const noteId = parseNoteNodeId(change.id);
+            if (noteId === null) continue;
+            if (change.selected) {
+              if (!previous.has(noteId)) {
+                next ??= new Set(previous);
+                next.add(noteId);
+              }
+            } else if (previous.has(noteId)) {
+              next ??= new Set(previous);
+              next.delete(noteId);
+            }
+          }
+          return next ?? previous;
+        });
+      }
       const dimensionsToSet = new Map<number, { width: number; height: number }>();
       const dragPositionUpdates = new Map<number, XYPosition>();
       const otherPositionUpdates = new Map<number, XYPosition>();
@@ -2962,29 +2994,11 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     setEditingEdgeId(edgeId);
   }
 
-  function deselectRealNodes() {
+  function clearSelection() {
     const next = nodesRef.current.map((node) =>
       node.selected ? { ...node, selected: false } : node,
     );
     commitNodes(next);
-  }
-
-  function clearSelection() {
-    setSelectedNoteId(null);
-    deselectRealNodes();
-  }
-
-  function selectNote(noteId: number | null) {
-    if (noteId === null) {
-      setSelectedNoteId(null);
-      return;
-    }
-    if (!notesRef.current.some((note) => note.id === noteId)) {
-      setSelectedNoteId(null);
-      return;
-    }
-    setSelectedNoteId(noteId);
-    deselectRealNodes();
   }
 
   function openAddDialog(tab: AddFilesTab, dropPoint?: XYPosition) {
@@ -3419,7 +3433,6 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     editingContentNodeId,
     editingEdgeId,
     renamingNodeId,
-    selectedNoteId,
     startEditingDescription,
     stopEditingDescription: () => setEditingNodeId(null),
     updateDescription,
@@ -3446,7 +3459,6 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     stopEditingEdgeLabel: () => setEditingEdgeId(null),
     updateEdgeLabel: updateLabel,
     clearSelection,
-    selectNote,
     previewNode: (nodeId) => void previewNode(nodeId),
     openNodeMenu: (nodeId, clientX, clientY) => {
       setConnectionMenu(null);

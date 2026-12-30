@@ -9,11 +9,10 @@ import { useBoard } from './BoardContext';
  * be linked to ordinary nodes and other note nodes. Ownership is
  * shown by a generated solid edge to the owner node.
  */
-export function NoteNode({ data }: NodeProps<NoteFlowNode>) {
+export function NoteNode({ data, selected }: NodeProps<NoteFlowNode>) {
   const board = useBoard();
   const note = data.note;
   const ownerNodeId = note.nodeId === null ? null : String(note.nodeId);
-  const selected = board.selectedNoteId === note.id;
 
   return (
     <div

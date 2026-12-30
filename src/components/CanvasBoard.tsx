@@ -155,12 +155,6 @@ export function CanvasBoard({
             board.openNoteMenu(noteId, event.clientX, event.clientY);
           }
         }}
-        onNodeClick={(_event, node) => {
-          board.selectNote(parseNoteNodeId(node.id));
-        }}
-        onPaneClick={() => board.selectNote(null)}
-        onEdgeClick={() => board.selectNote(null)}
-        onSelectionStart={() => board.selectNote(null)}
         onEdgeContextMenu={(event, edge) => {
           event.preventDefault();
           board.openEdgeMenu(edge.id, event.clientX, event.clientY);

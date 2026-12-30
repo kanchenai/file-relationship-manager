@@ -86,6 +86,7 @@ export function toNoteFlowNode(
   note: NoteRecord,
   position: { x: number; y: number },
   hidden: boolean,
+  selected = false,
 ): NoteFlowNode {
   return {
     id: noteNodeId(note.id),
@@ -93,11 +94,12 @@ export function toNoteFlowNode(
     position,
     zIndex: 1,
     hidden,
-    selectable: false,
+    selected,
+    selectable: true,
     draggable: true,
     connectable: true,
     deletable: false,
-    focusable: false,
+    focusable: true,
     data: { note },
   };
 }

@@ -7,7 +7,6 @@ export interface BoardActions {
   editingContentNodeId: string | null;
   editingEdgeId: string | null;
   renamingNodeId: string | null;
-  selectedNoteId: number | null;
   startEditingDescription(nodeId: string): void;
   stopEditingDescription(): void;
   updateDescription(nodeId: string, description: string): void;
@@ -28,7 +27,6 @@ export interface BoardActions {
   stopEditingEdgeLabel(): void;
   updateEdgeLabel(edgeId: string, label: string): void;
   clearSelection(): void;
-  selectNote(noteId: number | null): void;
   previewNode(nodeId: string): void;
   openNodeMenu(nodeId: string, clientX: number, clientY: number): void;
   openNoteMenu(noteId: number, clientX: number, clientY: number): void;
