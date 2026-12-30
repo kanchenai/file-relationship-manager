@@ -13,6 +13,7 @@ import type {
   ProjectSummary,
 } from '../lib/types';
 import type { SqlDb } from './types';
+import { readSqlFlag, writeSqlFlag, type SqlFlag } from './sqlFlags';
 
 interface ProjectRow {
   id: number;
@@ -27,7 +28,7 @@ interface NodeRow {
   id: number;
   projectId: number;
   nodeType: string;
-  isText: number;
+  isText: SqlFlag;
   path: string;
   origin: string;
   parentId: number | null;
@@ -42,8 +43,8 @@ interface NodeRow {
   height: number | null;
   description: string;
   content: string;
-  missing: number;
-  collapsed: number;
+  missing: SqlFlag;
+  collapsed: SqlFlag;
 }
 
 interface EdgeRow {
@@ -97,7 +98,7 @@ function mapNode(row: NodeRow): NodeRecord {
     id: Number(row.id),
     projectId: Number(row.projectId),
     nodeType: row.nodeType === 'parent' ? 'parent' : 'file',
-    isText: Boolean(row.isText),
+    isText: readSqlFlag(row.isText),
     path: row.path,
     origin: row.origin === 'external' ? 'external' : 'project',
     parentId: row.parentId === null || row.parentId === undefined ? null : Number(row.parentId),
@@ -112,8 +113,8 @@ function mapNode(row: NodeRow): NodeRecord {
     height: row.height === null || row.height === undefined ? null : Number(row.height),
     description: row.description,
     content: row.content ?? '',
-    missing: Boolean(row.missing),
-    collapsed: Boolean(row.collapsed),
+    missing: readSqlFlag(row.missing),
+    collapsed: readSqlFlag(row.collapsed),
   };
 }
 
@@ -306,7 +307,7 @@ export async function insertNode(db: SqlDb, input: NewNodeInput): Promise<NodeRe
     [
       input.projectId,
       input.nodeType ?? 'file',
-      input.isText ?? false,
+      writeSqlFlag(input.isText),
       input.path,
       input.origin,
       input.parentId ?? null,
@@ -320,7 +321,7 @@ export async function insertNode(db: SqlDb, input: NewNodeInput): Promise<NodeRe
       input.height ?? null,
       input.description ?? '',
       input.content ?? '',
-      input.missing ?? false,
+      writeSqlFlag(input.missing),
     ],
   );
   const node = await getNode(db, Number(result.lastInsertId));
@@ -359,7 +360,7 @@ export async function updateNodeMetrics(
   metrics: { missing: boolean; size: number | null; mtime: number | null },
 ): Promise<void> {
   await db.execute('UPDATE nodes SET missing = $1, size = $2, mtime = $3 WHERE id = $4', [
-    metrics.missing,
+    writeSqlFlag(metrics.missing),
     metrics.size,
     metrics.mtime,
     id,
@@ -393,7 +394,10 @@ export async function updateNodeCollapsed(
   id: number,
   collapsed: boolean,
 ): Promise<void> {
-  await db.execute('UPDATE nodes SET collapsed = $1 WHERE id = $2', [collapsed ? 1 : 0, id]);
+  await db.execute('UPDATE nodes SET collapsed = $1 WHERE id = $2', [
+    writeSqlFlag(collapsed),
+    id,
+  ]);
 }
 
 export async function updateNodeName(db: SqlDb, id: number, name: string): Promise<void> {

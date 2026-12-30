@@ -126,6 +126,95 @@ describe('node repositories', () => {
     });
   });
 
+  it('stores node flags as integers and reads legacy SQLite text flags', async () => {
+    const { db, project } = await setup();
+    const node = await insertNode(db, {
+      projectId: project.id,
+      nodeType: 'parent',
+      path: '__parent__:flags',
+      origin: 'project',
+      name: 'flags',
+      extension: '',
+      size: null,
+      mtime: null,
+      x: 0,
+      y: 0,
+    });
+    expect(
+      await db.select<
+        Array<{
+          is_text: number;
+          missing: number;
+          collapsed: number;
+          is_text_type: string;
+          missing_type: string;
+          collapsed_type: string;
+        }>
+      >(
+        `SELECT is_text, missing, collapsed,
+           typeof(is_text) AS is_text_type,
+           typeof(missing) AS missing_type,
+           typeof(collapsed) AS collapsed_type
+         FROM nodes WHERE id = $1`,
+        [node.id],
+      ),
+    ).toEqual([
+      {
+        is_text: 0,
+        missing: 0,
+        collapsed: 0,
+        is_text_type: 'integer',
+        missing_type: 'integer',
+        collapsed_type: 'integer',
+      },
+    ]);
+
+    await db.execute(
+      "UPDATE nodes SET is_text = 'false', missing = 'false', collapsed = 'false' WHERE id = $1",
+      [node.id],
+    );
+    expect(
+      (await listNodes(db, project.id)).find((item) => item.id === node.id),
+    ).toMatchObject({ isText: false, missing: false, collapsed: false });
+
+    await db.execute(
+      "UPDATE nodes SET is_text = 'true', missing = 'true', collapsed = 'true' WHERE id = $1",
+      [node.id],
+    );
+    expect(
+      (await listNodes(db, project.id)).find((item) => item.id === node.id),
+    ).toMatchObject({ isText: true, missing: true, collapsed: true });
+  });
+
+  it('binds node flags as numeric values for the SQLite plugin', async () => {
+    const base = new TestDb();
+    const project = await createProject(base, 'flags', '/flags', 100);
+    const captured: unknown[][] = [];
+    const db: SqlDb = {
+      execute: async (query, values = []) => {
+        if (query.startsWith('INSERT INTO nodes')) captured.push(values);
+        return base.execute(query, values);
+      },
+      select: async (query, values = []) => base.select(query, values),
+    };
+    await insertNode(db, {
+      projectId: project.id,
+      nodeType: 'parent',
+      path: '__parent__:numeric-flags',
+      origin: 'project',
+      name: 'numeric',
+      extension: '',
+      size: null,
+      mtime: null,
+      x: 0,
+      y: 0,
+    });
+
+    expect(captured).toHaveLength(1);
+    expect(captured[0][2]).toBe(0);
+    expect(captured[0][16]).toBe(0);
+  });
+
   it('enforces one node per path within a project', async () => {
     const { db, project } = await setup();
     const input = {

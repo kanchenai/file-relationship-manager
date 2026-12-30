@@ -1,5 +1,6 @@
 import Database from '@tauri-apps/plugin-sql';
 import { SCHEMA_STATEMENTS, nodeColumnMigrationStatements } from './schema';
+import { migrateBooleanFlags } from './booleanFlagMigration';
 import { migrateLegacyContainers } from './legacyContainerMigration';
 import { migrateNoteCanvasSchema } from './noteMigration';
 import {
@@ -26,6 +27,7 @@ export function openDatabase(): Promise<SqlDb> {
       for (const statement of nodeColumnMigrationStatements(columns.map((column) => column.name))) {
         await db.execute(statement);
       }
+      await migrateBooleanFlags(db);
       await migrateNoteCanvasSchema(db);
       await migrateTextNodeContent(db);
       await migrateDetachedTextSources(db);
