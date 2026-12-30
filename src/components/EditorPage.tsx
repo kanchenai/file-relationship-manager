@@ -1,10 +1,11 @@
 import {
+  NodeChangeset,
   ReactFlowProvider,
   useReactFlow,
   type Connection,
   type Edge,
   type FinalConnectionState,
-  type NodeChangeset,
+  type NodeChange,
   type XYPosition,
 } from '@xyflow/react';
 import { invoke } from '@tauri-apps/api/core';
@@ -35,16 +36,22 @@ import {
   deleteEdge,
   deleteNode,
   deleteNodeNote,
+  deleteNoteEdge,
   getProject,
   insertEdge,
   insertNode,
   insertNodeNote,
+  insertNoteEdge,
   listEdges,
+  listNoteEdges,
   listNodes,
   listNotes,
   renameProject,
   touchProject,
   updateEdgeLabel as persistEdgeLabel,
+  updateNoteEdgeLabel,
+  updateNoteOwner,
+  updateNotePosition,
   updateNodeCollapsed,
   updateNodeDescription,
   updateNodeMetrics,
@@ -63,9 +70,17 @@ import {
   toFlowEdge,
   toFlowNode,
   toHierarchyEdge,
+  toNoteFlowNode,
+  toNoteOwnerEdge,
+  toNoteRelationEdge,
   parseHierarchyEdgeId,
+  parseNoteNodeId,
+  parseNoteOwnerEdgeId,
+  parseNoteRelationEdgeId,
+  type CanvasFlowNode,
   type FileFlowNode,
   type LinkFlowEdge,
+  type NoteFlowNode,
 } from '../lib/flow';
 import { buildFolderTree, layoutFolderTree } from '../lib/folderLayout';
 import {
@@ -81,6 +96,8 @@ import {
   PARENT_NODE_HEIGHT_ESTIMATE,
 } from '../lib/layout';
 import { SYNTHETIC_NODE_PATH_PREFIX } from '../lib/nodeKind';
+import { computeNotePositions } from '../lib/noteLayout';
+import { noteEdgePairKey } from '../lib/noteEdges';
 import { basename, extensionOf, isPathInside } from '../lib/paths';
 import { gridPositions } from '../lib/placement';
 import { computeRefreshPatches } from '../lib/refresh';
@@ -95,6 +112,7 @@ import {
 import type {
   EdgeRecord,
   NoteContent,
+  NoteEdgeRecord,
   NoteRecord,
   NodeRecord,
   PathStat,
@@ -119,6 +137,7 @@ const LARGE_EXPANSION_THRESHOLD = 150;
 
 type MenuState =
   | { kind: 'node'; x: number; y: number; nodeId: string }
+  | { kind: 'note'; x: number; y: number; noteId: number }
   | { kind: 'edge'; x: number; y: number; edgeId: string }
   | { kind: 'pane'; x: number; y: number; position: XYPosition };
 
@@ -202,6 +221,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const projectRef = useRef<ProjectRecord | null>(null);
   const nodesRef = useRef<FileFlowNode[]>([]);
   const edgesRef = useRef<LinkFlowEdge[]>([]);
+  const noteEdgesRef = useRef<NoteEdgeRecord[]>([]);
   const notesRef = useRef<NoteRecord[]>([]);
   const canvasAreaRef = useRef<HTMLDivElement>(null);
   const searchCursorRef = useRef(-1);
@@ -214,7 +234,11 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const [project, setProject] = useState<ProjectRecord | null>(null);
   const [nodes, setNodes] = useState<FileFlowNode[]>([]);
   const [edges, setEdges] = useState<LinkFlowEdge[]>([]);
+  const [noteEdges, setNoteEdges] = useState<NoteEdgeRecord[]>([]);
   const [notes, setNotes] = useState<NoteRecord[]>([]);
+  const [noteMeasurements, setNoteMeasurements] = useState<
+    Map<number, { width: number; height: number }>
+  >(() => new Map());
   const [scanEntries, setScanEntries] = useState<ScanEntry[]>([]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
@@ -226,14 +250,22 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const [selectedHierarchyEdgeIds, setSelectedHierarchyEdgeIds] = useState<Set<string>>(
     () => new Set(),
   );
+  const [selectedNoteOwnerEdgeIds, setSelectedNoteOwnerEdgeIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [selectedNoteRelationEdgeIds, setSelectedNoteRelationEdgeIds] = useState<Set<string>>(
+    () => new Set(),
+  );
   const [menu, setMenu] = useState<MenuState | null>(null);
   const [connectionMenu, setConnectionMenu] = useState<ConnectionDraftState | null>(null);
   const [nodePicker, setNodePicker] = useState<ConnectionDraftState | null>(null);
   const [parentPickerNodeId, setParentPickerNodeId] = useState<string | null>(null);
   const [childPickerParentId, setChildPickerParentId] = useState<string | null>(null);
-  const [noteDialog, setNoteDialog] = useState<{ nodeId: string; noteId: number | null } | null>(
-    null,
-  );
+  const [noteOwnerPickerNoteId, setNoteOwnerPickerNoteId] = useState<number | null>(null);
+  const [noteDialog, setNoteDialog] = useState<{
+    nodeId: string | null;
+    noteId: number | null;
+  } | null>(null);
   const [deletePrompt, setDeletePrompt] = useState<DeletePromptState | null>(null);
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
   const [addDialog, setAddDialog] = useState<AddDialogState | null>(null);
@@ -311,6 +343,73 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     [nodes, hiddenNodeIds],
   );
 
+  const noteFlowNodes = useMemo<NoteFlowNode[]>(() => {
+    const owners = new Map<number, { x: number; y: number; height: number }>();
+    for (const node of nodes) {
+      const rect = snapRectForNode(node, measuredSizesRef.current);
+      owners.set(node.data.record.id, { x: rect.x, y: rect.y, height: rect.height });
+    }
+    const noteHeights = new Map<number, number>();
+    for (const note of notes) {
+      const measured = noteMeasurements.get(note.id);
+      if (measured) noteHeights.set(note.id, measured.height);
+    }
+    const positions = computeNotePositions(notes, owners, noteHeights);
+    return notes.map((note) => {
+      const hidden = note.nodeId !== null && hiddenNodeIds.has(note.nodeId);
+      const node = toNoteFlowNode(note, positions.get(note.id) ?? { x: 0, y: 0 }, hidden);
+      const measured = noteMeasurements.get(note.id);
+      return measured ? { ...node, measured } : node;
+    });
+  }, [nodes, notes, hiddenNodeIds, noteMeasurements]);
+
+  const visibleNoteFlowNodes = useMemo(
+    () => noteFlowNodes.filter((node) => !node.hidden),
+    [noteFlowNodes],
+  );
+
+  const canvasNodes = useMemo<CanvasFlowNode[]>(
+    () => [...displayNodes, ...visibleNoteFlowNodes],
+    [displayNodes, visibleNoteFlowNodes],
+  );
+
+  const noteOwnerEdges = useMemo(() => {
+    const noteNodeById = new Map(
+      visibleNoteFlowNodes.map((node) => [node.data.note.id, node]),
+    );
+    const result: LinkFlowEdge[] = [];
+    for (const note of notes) {
+      if (note.nodeId === null) continue;
+      const noteNode = noteNodeById.get(note.id);
+      const owner = nodeById.get(note.nodeId);
+      if (!noteNode || !owner || hiddenNodeIds.has(note.nodeId)) continue;
+      const edge = toNoteOwnerEdge(owner, noteNode);
+      if (selectedNoteOwnerEdgeIds.has(edge.id)) edge.selected = true;
+      result.push(edge);
+    }
+    return result;
+  }, [notes, visibleNoteFlowNodes, nodeById, hiddenNodeIds, selectedNoteOwnerEdgeIds]);
+
+  const noteRelationEdges = useMemo(() => {
+    const visibleIds = new Set<string>([
+      ...displayNodes.map((node) => node.id),
+      ...visibleNoteFlowNodes.map((node) => node.id),
+    ]);
+    const result: LinkFlowEdge[] = [];
+    for (const record of noteEdges) {
+      const edge = toNoteRelationEdge(record);
+      if (!visibleIds.has(edge.source) || !visibleIds.has(edge.target)) continue;
+      if (selectedNoteRelationEdgeIds.has(edge.id)) edge.selected = true;
+      result.push(edge);
+    }
+    return result;
+  }, [
+    noteEdges,
+    displayNodes,
+    visibleNoteFlowNodes,
+    selectedNoteRelationEdgeIds,
+  ]);
+
   const displayEdges = useMemo(() => {
     const parentById = new Map(nodeRecords.map((record) => [record.id, record.parentId]));
     const ordinary = edges.filter((edge) => {
@@ -320,8 +419,29 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       if (parentById.get(source) === target || parentById.get(target) === source) return false;
       return true;
     });
-    return [...hierarchyEdges, ...ordinary];
-  }, [edges, hierarchyEdges, hiddenNodeIds, nodeRecords]);
+    return [...hierarchyEdges, ...ordinary, ...noteOwnerEdges, ...noteRelationEdges];
+  }, [
+    edges,
+    hierarchyEdges,
+    hiddenNodeIds,
+    nodeRecords,
+    noteOwnerEdges,
+    noteRelationEdges,
+  ]);
+
+  useEffect(() => {
+    const validIds = new Set(displayEdges.map((edge) => edge.id));
+    const prune = (previous: Set<string>) => {
+      if (previous.size === 0) return previous;
+      const next = new Set<string>();
+      for (const edgeId of previous) {
+        if (validIds.has(edgeId)) next.add(edgeId);
+      }
+      return next.size === previous.size ? previous : next;
+    };
+    setSelectedNoteOwnerEdgeIds(prune);
+    setSelectedNoteRelationEdgeIds(prune);
+  }, [displayEdges]);
 
   const selectedPreviewNode = useMemo(() => {
     const selected = displayNodes.filter((node) => node.selected);
@@ -372,6 +492,10 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   }, [edges]);
 
   useEffect(() => {
+    noteEdgesRef.current = noteEdges;
+  }, [noteEdges]);
+
+  useEffect(() => {
     notesRef.current = notes;
   }, [notes]);
 
@@ -388,12 +512,47 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     setNodes(next);
   }
 
-  function handleNodesChange(changes: NodeChangeset<FileFlowNode>) {
-    for (const change of changes.getByType('dimensions')) {
+  function handleNodesChange(changes: NodeChangeset<CanvasFlowNode>) {
+    const allChanges = changes.toArray();
+    const noteChanges = allChanges.filter((change) => parseNoteNodeId(change.id) !== null);
+    if (noteChanges.length > 0) {
+      const dimensionsToSet = new Map<number, { width: number; height: number }>();
+      const positionUpdates = new Map<number, XYPosition>();
+      for (const change of noteChanges) {
+        const noteId = parseNoteNodeId(change.id);
+        if (noteId === null) continue;
+        if (change.type === 'dimensions' && change.dimensions) {
+          dimensionsToSet.set(noteId, change.dimensions);
+        } else if (change.type === 'position' && change.position) {
+          positionUpdates.set(noteId, change.position);
+        }
+      }
+      if (dimensionsToSet.size > 0) {
+        setNoteMeasurements((previous) => {
+          const next = new Map(previous);
+          for (const [noteId, dimensions] of dimensionsToSet) next.set(noteId, dimensions);
+          return next;
+        });
+      }
+      if (positionUpdates.size > 0) {
+        const nextNotes = notesRef.current.map((note) => {
+          const position = positionUpdates.get(note.id);
+          return position ? { ...note, x: position.x, y: position.y } : note;
+        });
+        notesRef.current = nextNotes;
+        setNotes(nextNotes);
+      }
+    }
+
+    const nodeChanges = new NodeChangeset<FileFlowNode>(
+      allChanges.filter((change) => parseNoteNodeId(change.id) === null) as NodeChange<FileFlowNode>[],
+    );
+
+    for (const change of nodeChanges.getByType('dimensions')) {
       if (change.dimensions) measuredSizesRef.current.set(change.id, change.dimensions);
     }
 
-    const positionChanges = changes.getByType('position');
+    const positionChanges = nodeChanges.getByType('position');
     const draggedIds = new Set<string>();
     let hasDraggingChange = false;
     for (const change of positionChanges) {
@@ -424,7 +583,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
             previousPositions.set(node.id, { ...node.position });
           }
         }
-        const next = changes.applyTo(nodesRef.current).map((node) => {
+        const next = nodeChanges.applyTo(nodesRef.current).map((node) => {
           const previousPosition = previousPositions.get(node.id);
           return previousPosition ? { ...node, position: previousPosition } : node;
         });
@@ -436,11 +595,11 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       if (positionChanges.some((change) => change.dragging === false)) {
         setSnapGuides(null);
       }
-      commitNodes(changes.applyTo(nodesRef.current));
+      commitNodes(nodeChanges.applyTo(nodesRef.current));
       return;
     }
 
-    const nextBase = changes.applyTo(nodesRef.current);
+    const nextBase = nodeChanges.applyTo(nodesRef.current);
     const draggedNodes = nextBase.filter((node) => draggedIds.has(node.id));
     const hiddenIds = getHiddenNodeIds(nextBase.map((node) => node.data.record));
     const otherNodes = nextBase.filter(
@@ -494,12 +653,22 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     });
   }
 
-  function finishNodeDrag(dragged: FileFlowNode[]) {
+  function finishNodeDrag(dragged: CanvasFlowNode[]) {
     setSnapGuides(null);
     activeDragIdsRef.current.clear();
     if (dragged.length === 0) return;
-    const ids = new Set(dragged.map((node) => node.id));
-    void persistPositions(nodesRef.current.filter((node) => ids.has(node.id)));
+    const nodeIds = new Set(
+      dragged
+        .filter((node) => parseNoteNodeId(node.id) === null)
+        .map((node) => node.id),
+    );
+    if (nodeIds.size > 0) {
+      void persistPositions(nodesRef.current.filter((node) => nodeIds.has(node.id)));
+    }
+    const noteIds = dragged
+      .map((node) => parseNoteNodeId(node.id))
+      .filter((id): id is number => id !== null);
+    if (noteIds.length > 0) void persistNotePositions(noteIds);
   }
 
   function newNodePath(): string {
@@ -630,6 +799,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         const db = await openDatabase();
         dbRef.current = db;
         measuredSizesRef.current.clear();
+        setNoteMeasurements(new Map());
         const loadedProject = await getProject(db, projectId);
         if (!loadedProject) {
           toast.push('项目不存在或已被删除', 'error');
@@ -637,10 +807,11 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           return;
         }
 
-        const [storedNodes, storedEdges, storedNotes] = await Promise.all([
+        const [storedNodes, storedEdges, storedNotes, storedNoteEdges] = await Promise.all([
           listNodes(db, projectId),
           listEdges(db, projectId),
           listNotes(db, projectId),
+          listNoteEdges(db, projectId),
         ]);
 
         if (cancelled) return;
@@ -655,6 +826,8 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         const flowEdges = storedEdges.map(toFlowEdge);
         edgesRef.current = flowEdges;
         setEdges(flowEdges);
+        noteEdgesRef.current = storedNoteEdges;
+        setNoteEdges(storedNoteEdges);
         notesRef.current = storedNotes;
         setNotes(storedNotes);
 
@@ -854,6 +1027,22 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   function updateLabel(edgeId: string, label: string) {
     const db = dbRef.current;
     if (!db) return;
+    if (parseNoteOwnerEdgeId(edgeId) !== null) return;
+    const noteRelationId = parseNoteRelationEdgeId(edgeId);
+    if (noteRelationId !== null) {
+      const existing = noteEdgesRef.current.find((edge) => edge.id === noteRelationId);
+      if (!existing) return;
+      commitNoteEdges(
+        noteEdgesRef.current.map((edge) =>
+          edge.id === noteRelationId ? { ...edge, label } : edge,
+        ),
+      );
+      void updateNoteEdgeLabel(db, noteRelationId, label).catch((error: unknown) => {
+        toast.push(`保存连线说明失败：${String(error)}`, 'error');
+      });
+      if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
+      return;
+    }
     const hierarchy = getHierarchyEdgeNodes(edgeId);
     if (hierarchy) {
       const childId = hierarchy.child.data.record.id;
@@ -907,13 +1096,116 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     setNotes(next);
   }
 
-  function openNoteEditor(nodeId: string, noteId?: number) {
-    const node = nodesRef.current.find((item) => item.id === nodeId);
-    if (!node) return;
-    const note = noteId === undefined ? null : notesRef.current.find((item) => item.id === noteId);
-    if (noteId !== undefined && !note) return;
+  function commitNoteEdges(next: NoteEdgeRecord[]) {
+    noteEdgesRef.current = next;
+    setNoteEdges(next);
+  }
+
+  function openNoteEditor(nodeId: string | null, noteId?: number) {
+    if (noteId === undefined) {
+      if (!nodeId || !nodesRef.current.some((item) => item.id === nodeId)) return;
+      setMenu(null);
+      setNoteDialog({ nodeId, noteId: null });
+      return;
+    }
+    const note = notesRef.current.find((item) => item.id === noteId);
+    if (!note) return;
     setMenu(null);
-    setNoteDialog({ nodeId, noteId: noteId ?? null });
+    setNoteDialog({
+      nodeId: note.nodeId === null ? null : String(note.nodeId),
+      noteId,
+    });
+  }
+
+  function noteHasRelationToNode(noteId: number, nodeId: number): boolean {
+    const pairKey = noteEdgePairKey(
+      { kind: 'note', id: noteId },
+      { kind: 'node', id: nodeId },
+    );
+    return noteEdgesRef.current.some(
+      (edge) =>
+        noteEdgePairKey(
+          { kind: edge.sourceKind, id: edge.sourceId },
+          { kind: edge.targetKind, id: edge.targetId },
+        ) === pairKey,
+    );
+  }
+
+  function noteCardPosition(noteId: number): XYPosition | null {
+    const node = noteFlowNodes.find((item) => item.data.note.id === noteId);
+    return node ? { x: node.position.x, y: node.position.y } : null;
+  }
+
+  async function assignNoteOwner(noteId: number, ownerNodeId: number) {
+    const db = dbRef.current;
+    const currentProject = projectRef.current;
+    const note = notesRef.current.find((item) => item.id === noteId);
+    const owner = nodesRef.current.find((node) => node.data.record.id === ownerNodeId);
+    if (!db || !currentProject || !note || !owner) return;
+    if (note.nodeId === ownerNodeId) return;
+    if (noteHasRelationToNode(noteId, ownerNodeId)) {
+      toast.push('这张说明与该节点之间已有虚线关联，请先删除虚线', 'error');
+      return;
+    }
+
+    const materialized =
+      note.x === null || note.y === null ? noteCardPosition(noteId) : null;
+    try {
+      await updateNoteOwner(db, noteId, ownerNodeId);
+      if (materialized) await updateNotePosition(db, noteId, materialized.x, materialized.y);
+    } catch (error) {
+      toast.push(`更改说明所属节点失败：${String(error)}`, 'error');
+      return;
+    }
+    const nextNotes = notesRef.current.map((item) =>
+      item.id === noteId
+        ? {
+            ...item,
+            nodeId: ownerNodeId,
+            x: materialized ? materialized.x : item.x,
+            y: materialized ? materialized.y : item.y,
+          }
+        : item,
+    );
+    commitNotes(nextNotes);
+    setNoteOwnerPickerNoteId(null);
+    setMenu(null);
+    void touchProject(db, currentProject.id, Date.now());
+  }
+
+  async function detachNoteOwner(noteId: number) {
+    const db = dbRef.current;
+    const currentProject = projectRef.current;
+    const note = notesRef.current.find((item) => item.id === noteId);
+    if (!db || !currentProject || !note || note.nodeId === null) return;
+    const materialized =
+      note.x === null || note.y === null ? noteCardPosition(noteId) : null;
+    try {
+      await updateNoteOwner(db, noteId, null);
+      if (materialized) await updateNotePosition(db, noteId, materialized.x, materialized.y);
+    } catch (error) {
+      toast.push(`解除说明所属节点失败：${String(error)}`, 'error');
+      return;
+    }
+    const nextNotes = notesRef.current.map((item) =>
+      item.id === noteId
+        ? {
+            ...item,
+            nodeId: null,
+            x: materialized ? materialized.x : item.x,
+            y: materialized ? materialized.y : item.y,
+          }
+        : item,
+    );
+    commitNotes(nextNotes);
+    setMenu(null);
+    void touchProject(db, currentProject.id, Date.now());
+  }
+
+  function openNoteOwnerPicker(noteId: number) {
+    if (!notesRef.current.some((note) => note.id === noteId)) return;
+    setMenu(null);
+    setNoteOwnerPickerNoteId(noteId);
   }
 
   async function saveNote(title: string, content: NoteContent): Promise<void> {
@@ -927,7 +1219,10 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           notesRef.current.map((note) => (note.id === updated.id ? updated : note)),
         );
       } else {
+        const currentProject = projectRef.current;
+        if (!noteDialog.nodeId || !currentProject) throw new Error('说明编辑窗口已失效');
         const created = await insertNodeNote(db, {
+          projectId: currentProject.id,
           nodeId: Number(noteDialog.nodeId),
           title,
           content,
@@ -946,7 +1241,17 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     const db = dbRef.current;
     if (!db) return;
     commitNotes(notesRef.current.filter((note) => note.id !== noteId));
+    commitNoteEdges(
+      noteEdgesRef.current.filter(
+        (edge) =>
+          !(
+            (edge.sourceKind === 'note' && edge.sourceId === noteId) ||
+            (edge.targetKind === 'note' && edge.targetId === noteId)
+          ),
+      ),
+    );
     if (noteDialog?.noteId === noteId) setNoteDialog(null);
+    if (noteOwnerPickerNoteId === noteId) setNoteOwnerPickerNoteId(null);
     void deleteNodeNote(db, noteId).catch((error: unknown) => {
       toast.push(`删除说明卡片失败：${String(error)}`, 'error');
     });
@@ -1357,6 +1662,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     const db = dbRef.current;
     const currentProject = projectRef.current;
     if (!db || !currentProject) return false;
+    if (parseNoteNodeId(sourceId) !== null || parseNoteNodeId(targetId) !== null) return false;
     if (sourceId === targetId) {
       toast.push('不能连接节点自身', 'error');
       return false;
@@ -1436,6 +1742,93 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       return true;
     } catch (error) {
       toast.push(`创建连线失败：${String(error)}`, 'error');
+      return false;
+    }
+  }
+
+  function findFlowEndpoint(
+    flowId: string,
+  ): { kind: 'node' | 'note'; id: number } | null {
+    const noteId = parseNoteNodeId(flowId);
+    if (noteId !== null) {
+      return notesRef.current.some((note) => note.id === noteId)
+        ? { kind: 'note', id: noteId }
+        : null;
+    }
+    const node = nodesRef.current.find((item) => item.id === flowId);
+    return node ? { kind: 'node', id: node.data.record.id } : null;
+  }
+
+  function noteRelationIsAllowed(
+    source: { kind: 'node' | 'note'; id: number },
+    target: { kind: 'node' | 'note'; id: number },
+  ): boolean {
+    if (source.kind === target.kind && source.id === target.id) return false;
+    if (source.kind === 'node' && target.kind === 'node') return false;
+    if (source.kind === 'note' && target.kind === 'node') {
+      const note = notesRef.current.find((item) => item.id === source.id);
+      if (note?.nodeId === target.id) return false;
+    }
+    if (source.kind === 'node' && target.kind === 'note') {
+      const note = notesRef.current.find((item) => item.id === target.id);
+      if (note?.nodeId === source.id) return false;
+    }
+    const pairKey = noteEdgePairKey(source, target);
+    return !noteEdgesRef.current.some(
+      (edge) =>
+        noteEdgePairKey(
+          { kind: edge.sourceKind, id: edge.sourceId },
+          { kind: edge.targetKind, id: edge.targetId },
+        ) === pairKey,
+    );
+  }
+
+  async function addNoteEdgeToCanvas(
+    sourceId: string,
+    targetId: string,
+    sourceHandleId: string | null,
+    targetHandleId: string | null,
+  ): Promise<boolean> {
+    const db = dbRef.current;
+    const currentProject = projectRef.current;
+    const source = findFlowEndpoint(sourceId);
+    const target = findFlowEndpoint(targetId);
+    if (!db || !currentProject || !source || !target) return false;
+    if (source.kind === target.kind && source.id === target.id) {
+      toast.push('不能连接自身', 'error');
+      return false;
+    }
+    if (source.kind === 'node' && target.kind === 'node') return false;
+    const sourceNote =
+      source.kind === 'note' ? notesRef.current.find((note) => note.id === source.id) : null;
+    const targetNote =
+      target.kind === 'note' ? notesRef.current.find((note) => note.id === target.id) : null;
+    if (
+      (sourceNote && target.kind === 'node' && sourceNote.nodeId === target.id) ||
+      (targetNote && source.kind === 'node' && targetNote.nodeId === source.id)
+    ) {
+      toast.push('说明与所属节点之间已经由实线连接，不能再添加普通连线', 'error');
+      return false;
+    }
+    if (!noteRelationIsAllowed(source, target)) {
+      toast.push('这条说明连线已经存在', 'error');
+      return false;
+    }
+    try {
+      const record = await insertNoteEdge(db, {
+        projectId: currentProject.id,
+        sourceKind: source.kind,
+        sourceId: source.id,
+        targetKind: target.kind,
+        targetId: target.id,
+        sourceHandle: sourceHandleId,
+        targetHandle: targetHandleId,
+      });
+      commitNoteEdges([...noteEdgesRef.current, record]);
+      void touchProject(db, currentProject.id, Date.now());
+      return true;
+    } catch (error) {
+      toast.push(`创建说明连线失败：${String(error)}`, 'error');
       return false;
     }
   }
@@ -1593,17 +1986,37 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
 
   async function handleConnect(connection: Connection) {
     if (!connection.source || !connection.target) return;
-    await addEdgeToCanvas(
-      connection.source,
-      connection.target,
-      connection.sourceHandle ?? null,
-      connection.targetHandle ?? null,
-    );
+    if (
+      parseNoteNodeId(connection.source) !== null ||
+      parseNoteNodeId(connection.target) !== null
+    ) {
+      await addNoteEdgeToCanvas(
+        connection.source,
+        connection.target,
+        connection.sourceHandle ?? null,
+        connection.targetHandle ?? null,
+      );
+    } else {
+      await addEdgeToCanvas(
+        connection.source,
+        connection.target,
+        connection.sourceHandle ?? null,
+        connection.targetHandle ?? null,
+      );
+    }
   }
 
   function isValidConnection(connection: Edge | Connection): boolean {
     if (!connection.source || !connection.target) return false;
     if (connection.source === connection.target) return false;
+    if (
+      parseNoteNodeId(connection.source) !== null ||
+      parseNoteNodeId(connection.target) !== null
+    ) {
+      const source = findFlowEndpoint(connection.source);
+      const target = findFlowEndpoint(connection.target);
+      return source !== null && target !== null && noteRelationIsAllowed(source, target);
+    }
     const sourceNode = nodesRef.current.find((node) => node.id === connection.source);
     const targetNode = nodesRef.current.find((node) => node.id === connection.target);
     if (!sourceNode || !targetNode) return false;
@@ -1632,6 +2045,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     if (!fromNode || !state.fromHandle) return;
     // Releasing on a handle (even an invalid one) is a targeted drop.
     if (state.toHandle) return;
+    if (parseNoteNodeId(fromNode.id) !== null) return;
     if (
       state.from &&
       state.to &&
@@ -1789,7 +2203,22 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     setNodes(survivors);
     edgesRef.current = nextEdges;
     setEdges(nextEdges);
-    commitNotes(notesRef.current.filter((note) => !deleteIds.has(note.nodeId)));
+    const deletedNotes = notesRef.current.filter(
+      (note) => note.nodeId !== null && deleteIds.has(note.nodeId),
+    );
+    const deletedNoteIds = new Set(deletedNotes.map((note) => note.id));
+    commitNotes(notesRef.current.filter((note) => !deletedNoteIds.has(note.id)));
+    commitNoteEdges(
+      noteEdgesRef.current.filter(
+        (edge) =>
+          !(
+            (edge.sourceKind === 'node' && deleteIds.has(edge.sourceId)) ||
+            (edge.targetKind === 'node' && deleteIds.has(edge.targetId)) ||
+            (edge.sourceKind === 'note' && deletedNoteIds.has(edge.sourceId)) ||
+            (edge.targetKind === 'note' && deletedNoteIds.has(edge.targetId))
+          ),
+      ),
+    );
     setEditingNodeId((currentId) =>
       currentId && deleteIds.has(Number(currentId)) ? null : currentId,
     );
@@ -1802,7 +2231,16 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     if (parentPickerNodeId && deleteIds.has(Number(parentPickerNodeId))) {
       setParentPickerNodeId(null);
     }
-    if (noteDialog && deleteIds.has(Number(noteDialog.nodeId))) setNoteDialog(null);
+    if (
+      noteDialog &&
+      ((noteDialog.nodeId !== null && deleteIds.has(Number(noteDialog.nodeId))) ||
+        (noteDialog.noteId !== null && deletedNoteIds.has(noteDialog.noteId)))
+    ) {
+      setNoteDialog(null);
+    }
+    if (noteOwnerPickerNoteId !== null && deletedNoteIds.has(noteOwnerPickerNoteId)) {
+      setNoteOwnerPickerNoteId(null);
+    }
 
     for (const id of deleteIds) {
       try {
@@ -1842,6 +2280,21 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
   }
 
+  async function deleteNoteEdgeNow(edgeId: string) {
+    const db = dbRef.current;
+    const noteEdgeId = parseNoteRelationEdgeId(edgeId);
+    if (!db || noteEdgeId === null) return;
+    if (!noteEdgesRef.current.some((edge) => edge.id === noteEdgeId)) return;
+    commitNoteEdges(noteEdgesRef.current.filter((edge) => edge.id !== noteEdgeId));
+    setEditingEdgeId((current) => (current === edgeId ? null : current));
+    try {
+      await deleteNoteEdge(db, noteEdgeId);
+    } catch (error) {
+      toast.push(`删除连线失败：${String(error)}`, 'error');
+    }
+    if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
+  }
+
   function removeEdge(edgeId: string) {
     void deleteEdgeNow(edgeId);
   }
@@ -1850,12 +2303,13 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     nodes: selectedNodes,
     edges: selectedEdges,
   }: {
-    nodes: FileFlowNode[];
+    nodes: CanvasFlowNode[];
     edges: LinkFlowEdge[];
   }): Promise<boolean> {
     if (deletePromptResolverRef.current) return false;
     if (
       noteDialog ||
+      noteOwnerPickerNoteId !== null ||
       parentPickerNodeId ||
       childPickerParentId ||
       nodePicker ||
@@ -1878,13 +2332,25 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     const hierarchyEdgesSelected = selectedEdges.filter(
       (edge) => parseHierarchyEdgeId(edge.id) !== null,
     );
-    const ordinaryEdges = selectedEdges.filter(
-      (edge) => parseHierarchyEdgeId(edge.id) === null,
+    const noteOwnerEdgesSelected = selectedEdges.filter(
+      (edge) => parseNoteOwnerEdgeId(edge.id) !== null,
     );
-    if (selectedNodes.length > 0) {
-      const choice = await requestRemoveChoice(selectedNodes);
+    const noteRelationEdgesSelected = selectedEdges.filter(
+      (edge) => parseNoteRelationEdgeId(edge.id) !== null,
+    );
+    const ordinaryEdges = selectedEdges.filter(
+      (edge) =>
+        parseHierarchyEdgeId(edge.id) === null &&
+        parseNoteOwnerEdgeId(edge.id) === null &&
+        parseNoteRelationEdgeId(edge.id) === null,
+    );
+    const realSelectedNodes = selectedNodes.filter(
+      (node): node is FileFlowNode => parseNoteNodeId(node.id) === null,
+    );
+    if (realSelectedNodes.length > 0) {
+      const choice = await requestRemoveChoice(realSelectedNodes);
       if (choice === 'cancel') return false;
-      await deleteNodesWithChoice(selectedNodes, choice);
+      await deleteNodesWithChoice(realSelectedNodes, choice);
       for (const edge of ordinaryEdges) await deleteEdgeNow(edge.id);
     } else if (ordinaryEdges.length > 0) {
       for (const edge of ordinaryEdges) await deleteEdgeNow(edge.id);
@@ -1892,6 +2358,13 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     for (const edge of hierarchyEdgesSelected) {
       const hierarchy = getHierarchyEdgeNodes(edge.id);
       if (hierarchy) clearParent(hierarchy.child.id);
+    }
+    for (const edge of noteOwnerEdgesSelected) {
+      const noteId = parseNoteOwnerEdgeId(edge.id);
+      if (noteId !== null) await detachNoteOwner(noteId);
+    }
+    for (const edge of noteRelationEdgesSelected) {
+      await deleteNoteEdgeNow(edge.id);
     }
     return false;
   }
@@ -1906,6 +2379,21 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
     } catch (error) {
       toast.push(`保存位置失败：${String(error)}`, 'error');
+    }
+  }
+
+  async function persistNotePositions(noteIds: number[]) {
+    const db = dbRef.current;
+    if (!db || noteIds.length === 0) return;
+    try {
+      for (const noteId of noteIds) {
+        const note = notesRef.current.find((item) => item.id === noteId);
+        if (!note || note.x === null || note.y === null) continue;
+        await updateNotePosition(db, noteId, note.x, note.y);
+      }
+      if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
+    } catch (error) {
+      toast.push(`保存说明位置失败：${String(error)}`, 'error');
     }
   }
 
@@ -1981,8 +2469,14 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   }
 
   function startEditingEdgeLabel(edgeId: string) {
+    if (parseNoteOwnerEdgeId(edgeId) !== null) return;
+    const noteRelationId = parseNoteRelationEdgeId(edgeId);
     if (
       !getHierarchyEdgeNodes(edgeId) &&
+      !(
+        noteRelationId !== null &&
+        noteEdgesRef.current.some((edge) => edge.id === noteRelationId)
+      ) &&
       !edgesRef.current.some((edge) => edge.id === edgeId)
     ) {
       return;
@@ -2087,6 +2581,45 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   }
 
   function buildMenuItems(current: MenuState): ContextMenuItem[] {
+    if (current.kind === 'note') {
+      const note = notesRef.current.find((item) => item.id === current.noteId);
+      if (!note) return [];
+      const items: ContextMenuItem[] = [
+        {
+          label: '编辑说明',
+          icon: <Pencil size={15} />,
+          onSelect: () =>
+            openNoteEditor(note.nodeId === null ? null : String(note.nodeId), note.id),
+        },
+      ];
+      if (note.nodeId === null) {
+        items.push({
+          label: '归属到节点…',
+          icon: <GitBranch size={15} />,
+          onSelect: () => openNoteOwnerPicker(note.id),
+        });
+      } else {
+        items.push(
+          {
+            label: '更改所属节点…',
+            icon: <GitBranch size={15} />,
+            onSelect: () => openNoteOwnerPicker(note.id),
+          },
+          {
+            label: '解除所属',
+            icon: <Unlink size={15} />,
+            onSelect: () => void detachNoteOwner(note.id),
+          },
+        );
+      }
+      items.push({
+        label: '删除说明',
+        icon: <Trash2 size={15} />,
+        danger: true,
+        onSelect: () => removeNote(note.id),
+      });
+      return items;
+    }
     if (current.kind === 'node') {
       const node = nodesRef.current.find((item) => item.id === current.nodeId);
       if (!node) return [];
@@ -2163,6 +2696,40 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       return items;
     }
     if (current.kind === 'edge') {
+      const noteOwnerId = parseNoteOwnerEdgeId(current.edgeId);
+      if (noteOwnerId !== null) {
+        if (!notesRef.current.some((note) => note.id === noteOwnerId)) return [];
+        return [
+          {
+            label: '更改所属节点…',
+            icon: <GitBranch size={15} />,
+            onSelect: () => openNoteOwnerPicker(noteOwnerId),
+          },
+          {
+            label: '删除连线',
+            icon: <Trash2 size={15} />,
+            danger: true,
+            onSelect: () => void detachNoteOwner(noteOwnerId),
+          },
+        ];
+      }
+      const noteRelationId = parseNoteRelationEdgeId(current.edgeId);
+      if (noteRelationId !== null) {
+        if (!noteEdgesRef.current.some((edge) => edge.id === noteRelationId)) return [];
+        return [
+          {
+            label: '编辑连线说明',
+            icon: <Pencil size={15} />,
+            onSelect: () => startEditingEdgeLabel(current.edgeId),
+          },
+          {
+            label: '删除连线',
+            icon: <Trash2 size={15} />,
+            danger: true,
+            onSelect: () => void deleteNoteEdgeNow(current.edgeId),
+          },
+        ];
+      }
       const hierarchy = getHierarchyEdgeNodes(current.edgeId);
       if (hierarchy) {
         return [
@@ -2249,7 +2816,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       {
         label: '适应画布',
         icon: <Maximize2 size={15} />,
-        onSelect: () => void fitView({ padding: 0.25, maxZoom: 1 }),
+        onSelect: () => void fitView({ padding: 0.25, maxZoom: 1, nodes: displayNodes }),
       },
     ];
   }
@@ -2328,9 +2895,21 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       setConnectionMenu(null);
       setMenu({ kind: 'node', nodeId, x: clientX, y: clientY });
     },
+    openNoteMenu: (noteId, clientX, clientY) => {
+      setConnectionMenu(null);
+      setMenu({ kind: 'note', noteId, x: clientX, y: clientY });
+    },
     openEdgeMenu: (edgeId, clientX, clientY) => {
       if (
         !getHierarchyEdgeNodes(edgeId) &&
+        !(
+          parseNoteOwnerEdgeId(edgeId) !== null &&
+          notesRef.current.some((note) => note.id === parseNoteOwnerEdgeId(edgeId))
+        ) &&
+        !(
+          parseNoteRelationEdgeId(edgeId) !== null &&
+          noteEdgesRef.current.some((edge) => edge.id === parseNoteRelationEdgeId(edgeId))
+        ) &&
         !edgesRef.current.some((edge) => edge.id === edgeId)
       ) {
         return;
@@ -2348,11 +2927,21 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const matchCount = query.trim()
     ? nodes.filter((node) => nodeMatchesQuery(node.data.record, query)).length
     : 0;
-  const noteDialogNode = noteDialog ? nodeById.get(Number(noteDialog.nodeId)) : null;
+  const noteDialogNode =
+    noteDialog && noteDialog.nodeId !== null
+      ? nodeById.get(Number(noteDialog.nodeId))
+      : null;
   const noteDialogNote =
     noteDialog && noteDialog.noteId !== null
       ? (notes.find((note) => note.id === noteDialog.noteId) ?? null)
       : null;
+  const noteOwnerPickerNote =
+    noteOwnerPickerNoteId === null
+      ? null
+      : (notes.find((note) => note.id === noteOwnerPickerNoteId) ?? null);
+  const noteOwnerPickerCandidates = noteOwnerPickerNote
+    ? displayNodes.filter((node) => node.data.record.id !== noteOwnerPickerNote.nodeId)
+    : [];
   const parentPickerNode = parentPickerNodeId
     ? nodeById.get(Number(parentPickerNodeId))
     : null;
@@ -2469,19 +3058,45 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
               </div>
             )}
             <CanvasBoard
-              nodes={displayNodes}
+              nodes={canvasNodes}
               edges={displayEdges}
-              notes={notes}
               snapGuides={snapGuides}
               onNodesChange={handleNodesChange}
               onEdgesChange={(changes) => {
-                const hierarchySelectionChanges = changes
-                  .getByType('select')
-                  .filter((change) => parseHierarchyEdgeId(change.id) !== null);
+                const selectionChanges = changes.getByType('select');
+                const hierarchySelectionChanges = selectionChanges.filter(
+                  (change) => parseHierarchyEdgeId(change.id) !== null,
+                );
+                const noteOwnerSelectionChanges = selectionChanges.filter(
+                  (change) => parseNoteOwnerEdgeId(change.id) !== null,
+                );
+                const noteRelationSelectionChanges = selectionChanges.filter(
+                  (change) => parseNoteRelationEdgeId(change.id) !== null,
+                );
                 if (hierarchySelectionChanges.length > 0) {
                   setSelectedHierarchyEdgeIds((previous) => {
                     const next = new Set(previous);
                     for (const change of hierarchySelectionChanges) {
+                      if (change.selected) next.add(change.id);
+                      else next.delete(change.id);
+                    }
+                    return next;
+                  });
+                }
+                if (noteOwnerSelectionChanges.length > 0) {
+                  setSelectedNoteOwnerEdgeIds((previous) => {
+                    const next = new Set(previous);
+                    for (const change of noteOwnerSelectionChanges) {
+                      if (change.selected) next.add(change.id);
+                      else next.delete(change.id);
+                    }
+                    return next;
+                  });
+                }
+                if (noteRelationSelectionChanges.length > 0) {
+                  setSelectedNoteRelationEdgeIds((previous) => {
+                    const next = new Set(previous);
+                    for (const change of noteRelationSelectionChanges) {
                       if (change.selected) next.add(change.id);
                       else next.delete(change.id);
                     }
@@ -2517,6 +3132,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
               node={selectedPreviewNode}
               nodes={nodes}
               edges={edges}
+              noteEdges={noteEdges}
               notes={selectedPreviewNotes}
             />
           )}
@@ -2580,6 +3196,20 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           />
         )}
 
+        {noteOwnerPickerNoteId !== null && noteOwnerPickerNote && (
+          <NodePickerDialog
+            nodes={noteOwnerPickerCandidates}
+            title={`为「${noteOwnerPickerNote.title || '说明卡片'}」选择所属节点`}
+            emptyText="没有可选的节点，请先创建一个节点。"
+            onPick={(nodeId) => {
+              const noteId = noteOwnerPickerNoteId;
+              setNoteOwnerPickerNoteId(null);
+              if (noteId !== null) void assignNoteOwner(noteId, Number(nodeId));
+            }}
+            onClose={() => setNoteOwnerPickerNoteId(null)}
+          />
+        )}
+
         {deletePrompt && (
           <RemoveNodesDialog
             selectedCount={deletePrompt.selectedCount}
@@ -2589,9 +3219,9 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           />
         )}
 
-        {noteDialog && noteDialogNode && (
+        {noteDialog && (
           <NoteEditorDialog
-            nodeName={noteDialogNode.data.record.name}
+            nodeName={noteDialogNode?.data.record.name ?? '未归属'}
             note={noteDialogNote}
             onSave={saveNote}
             onClose={() => setNoteDialog(null)}

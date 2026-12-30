@@ -1,6 +1,7 @@
 import Database from '@tauri-apps/plugin-sql';
 import { SCHEMA_STATEMENTS, nodeColumnMigrationStatements } from './schema';
 import { migrateLegacyContainers } from './legacyContainerMigration';
+import { migrateNoteCanvasSchema } from './noteMigration';
 import type { SqlDb } from './types';
 
 let databasePromise: Promise<SqlDb> | null = null;
@@ -21,6 +22,11 @@ export function openDatabase(): Promise<SqlDb> {
       for (const statement of nodeColumnMigrationStatements(columns.map((column) => column.name))) {
         await db.execute(statement);
       }
+      await migrateNoteCanvasSchema(db);
+      await db.execute(
+        'CREATE INDEX IF NOT EXISTS idx_node_notes_project_id ON node_notes(project_id)',
+      );
+      await db.execute('CREATE INDEX IF NOT EXISTS idx_node_notes_node_id ON node_notes(node_id)');
       // One-time upgrade of the old "container by parent_id" model. The marker
       // guarantees that new ownership parent_ids are never treated as legacy
       // containers.

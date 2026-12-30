@@ -8,9 +8,11 @@ import {
   deleteNode,
   deleteProject,
   insertNodeNote,
+  insertNoteEdge,
   insertEdge,
   insertNode,
   listEdges,
+  listNoteEdges,
   listNodes,
   listNotes,
   listProjects,
@@ -24,6 +26,9 @@ import {
   updateNodePosition,
   updateNodeWidth,
   updateNodeNote,
+  updateNoteEdgeLabel,
+  updateNoteOwner,
+  updateNotePosition,
 } from './repositories';
 import type { SqlDb } from './types';
 
@@ -425,12 +430,14 @@ describe('node note repositories', () => {
   it('creates ordered text and step notes and updates them', async () => {
     const { db, project, node } = await noteNode();
     const textNote = await insertNodeNote(db, {
+      projectId: project.id,
       nodeId: node.id,
       title: '详细说明',
       content: { version: 1, kind: 'text', text: '第一段\n第二段' },
       now: 1,
     });
     const stepsNote = await insertNodeNote(db, {
+      projectId: project.id,
       nodeId: node.id,
       title: '操作步骤',
       content: {
@@ -478,6 +485,7 @@ describe('node note repositories', () => {
   it('removes notes when their node is deleted', async () => {
     const { db, project, node } = await noteNode();
     await insertNodeNote(db, {
+      projectId: project.id,
       nodeId: node.id,
       title: '',
       content: { version: 1, kind: 'text', text: '说明' },
@@ -485,6 +493,127 @@ describe('node note repositories', () => {
     });
     await deleteNode(db, node.id);
     expect(await listNotes(db, project.id)).toEqual([]);
+  });
+
+  it('detaches notes and stores their own canvas positions', async () => {
+    const { db, project, node } = await noteNode();
+    const note = await insertNodeNote(db, {
+      projectId: project.id,
+      nodeId: node.id,
+      title: '',
+      content: { version: 1, kind: 'text', text: '先归属于节点' },
+      now: 1,
+    });
+
+    await updateNoteOwner(db, note.id, null);
+    await updateNotePosition(db, note.id, 40, 80);
+    const [detached] = await listNotes(db, project.id);
+    expect(detached).toMatchObject({
+      id: note.id,
+      projectId: project.id,
+      nodeId: null,
+      x: 40,
+      y: 80,
+    });
+  });
+
+  it('stores dashed note links and cleans them up with their notes', async () => {
+    const { db, project, node } = await noteNode();
+    const first = await insertNodeNote(db, {
+      projectId: project.id,
+      nodeId: node.id,
+      title: '一',
+      content: { version: 1, kind: 'text', text: '第一条' },
+      now: 1,
+    });
+    const second = await insertNodeNote(db, {
+      projectId: project.id,
+      nodeId: null,
+      title: '二',
+      content: { version: 1, kind: 'text', text: '第二条' },
+      now: 2,
+    });
+
+    const nodeLink = await insertNoteEdge(db, {
+      projectId: project.id,
+      sourceKind: 'note',
+      sourceId: first.id,
+      targetKind: 'node',
+      targetId: node.id,
+      sourceHandle: 'left',
+      targetHandle: 'right',
+      label: '节点关联',
+    });
+    expect(nodeLink).toMatchObject({
+      sourceKind: 'node',
+      sourceId: node.id,
+      targetKind: 'note',
+      targetId: first.id,
+      sourceHandle: 'right',
+      targetHandle: 'left',
+      label: '节点关联',
+    });
+
+    await insertNoteEdge(db, {
+      projectId: project.id,
+      sourceKind: 'note',
+      sourceId: first.id,
+      targetKind: 'note',
+      targetId: second.id,
+      sourceHandle: 'right',
+      targetHandle: 'left',
+    });
+    await updateNoteEdgeLabel(db, nodeLink.id, '更新后的节点关联');
+    const links = await listNoteEdges(db, project.id);
+    expect(links).toHaveLength(2);
+    expect(links.find((link) => link.id === nodeLink.id)?.label).toBe('更新后的节点关联');
+
+    await deleteNodeNote(db, first.id);
+    expect(await listNoteEdges(db, project.id)).toEqual([]);
+  });
+
+  it('removes node-linked notes and dangling note links when a node is deleted', async () => {
+    const { db, project, node } = await noteNode();
+    const owned = await insertNodeNote(db, {
+      projectId: project.id,
+      nodeId: node.id,
+      title: '所属',
+      content: { version: 1, kind: 'text', text: '随节点删除' },
+      now: 1,
+    });
+    const free = await insertNodeNote(db, {
+      projectId: project.id,
+      nodeId: null,
+      title: '独立',
+      content: { version: 1, kind: 'text', text: '保留' },
+      x: 10,
+      y: 20,
+      now: 2,
+    });
+    await insertNoteEdge(db, {
+      projectId: project.id,
+      sourceKind: 'note',
+      sourceId: owned.id,
+      targetKind: 'note',
+      targetId: free.id,
+      sourceHandle: 'right',
+      targetHandle: 'left',
+    });
+    await insertNoteEdge(db, {
+      projectId: project.id,
+      sourceKind: 'node',
+      sourceId: node.id,
+      targetKind: 'note',
+      targetId: free.id,
+      sourceHandle: 'right',
+      targetHandle: 'left',
+    });
+
+    await deleteNode(db, node.id);
+    expect(await listNoteEdges(db, project.id)).toEqual([]);
+    expect(await listNotes(db, project.id)).toEqual([
+      expect.objectContaining({ id: free.id, nodeId: null, x: 10, y: 20 }),
+    ]);
   });
 });
 

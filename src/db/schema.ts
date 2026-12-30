@@ -29,12 +29,15 @@ export const SCHEMA_STATEMENTS: string[] = [
   )`,
   `CREATE TABLE IF NOT EXISTS node_notes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    node_id INTEGER REFERENCES nodes(id) ON DELETE CASCADE,
     title TEXT NOT NULL DEFAULT '',
     content_json TEXT NOT NULL,
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    x REAL,
+    y REAL
   )`,
   `CREATE TABLE IF NOT EXISTS schema_meta (
     key TEXT PRIMARY KEY,
@@ -54,6 +57,21 @@ export const SCHEMA_STATEMENTS: string[] = [
   `CREATE INDEX IF NOT EXISTS idx_nodes_project_id ON nodes(project_id)`,
   `CREATE INDEX IF NOT EXISTS idx_edges_project_id ON edges(project_id)`,
   `CREATE INDEX IF NOT EXISTS idx_node_notes_node_id ON node_notes(node_id)`,
+  `CREATE TABLE IF NOT EXISTS note_edges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    source_kind TEXT NOT NULL CHECK (source_kind IN ('node', 'note')),
+    source_id INTEGER NOT NULL,
+    target_kind TEXT NOT NULL CHECK (target_kind IN ('node', 'note')),
+    target_id INTEGER NOT NULL,
+    source_handle TEXT,
+    target_handle TEXT,
+    label TEXT NOT NULL DEFAULT '',
+    CHECK (source_kind = 'note' OR target_kind = 'note'),
+    CHECK (source_kind <> target_kind OR source_id <> target_id),
+    UNIQUE(project_id, source_kind, source_id, target_kind, target_id)
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_note_edges_project_id ON note_edges(project_id)`,
 ];
 
 /**

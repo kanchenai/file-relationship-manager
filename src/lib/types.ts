@@ -65,12 +65,31 @@ export type NoteContent =
 
 export interface NoteRecord {
   id: number;
-  nodeId: number;
+  projectId: number;
+  /** Owner node; null when the note is detached and floats on the canvas. */
+  nodeId: number | null;
   title: string;
   content: NoteContent;
   sortOrder: number;
   createdAt: number;
   updatedAt: number;
+  /** Saved canvas position; null means the note still auto-stacks under its owner. */
+  x: number | null;
+  y: number | null;
+}
+
+export type NoteEndpointKind = 'node' | 'note';
+
+export interface NoteEdgeRecord {
+  id: number;
+  projectId: number;
+  sourceKind: NoteEndpointKind;
+  sourceId: number;
+  targetKind: NoteEndpointKind;
+  targetId: number;
+  sourceHandle: string | null;
+  targetHandle: string | null;
+  label: string;
 }
 
 export interface TreeNode {

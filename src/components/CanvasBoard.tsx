@@ -21,38 +21,36 @@ import {
   type XYPosition,
 } from '@xyflow/react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { FileFlowNode, LinkFlowEdge } from '../lib/flow';
+import { useEffect, useMemo, useRef } from 'react';
+import { parseNoteNodeId, type CanvasFlowNode, type LinkFlowEdge } from '../lib/flow';
 import type { SnapGuides } from '../lib/snapping';
-import type { NoteRecord } from '../lib/types';
 import { useBoard } from './BoardContext';
 import { FileNode } from './FileNode';
 import { LinkEdge } from './LinkEdge';
-import { NoteCardsLayer, type NoteGroup } from './NoteCardsLayer';
+import { NoteNode } from './NoteNode';
 import { TextNode } from './TextNode';
 
 // "parent" is the persisted legacy type name for text nodes.
-const nodeTypes = { file: FileNode, parent: TextNode } satisfies NodeTypes;
+const nodeTypes = { file: FileNode, parent: TextNode, note: NoteNode } satisfies NodeTypes;
 const edgeTypes = { link: LinkEdge } satisfies EdgeTypes;
 
 /** Roughly half a node card, so a file dropped at the cursor lands centered. */
 const DROP_OFFSET = { x: 110, y: 80 };
 
 export interface CanvasBoardProps {
-  nodes: FileFlowNode[];
+  nodes: CanvasFlowNode[];
   edges: LinkFlowEdge[];
-  onNodesChange: OnNodesChange<FileFlowNode>;
+  onNodesChange: OnNodesChange<CanvasFlowNode>;
   onEdgesChange: OnEdgesChange<LinkFlowEdge>;
   onConnect: (connection: Connection) => void;
-  onNodeDragStop: OnNodeDrag<FileFlowNode>;
-  onSelectionDragStop: SelectionDragHandler<FileFlowNode>;
-  onBeforeDelete: OnBeforeDelete<FileFlowNode, LinkFlowEdge>;
+  onNodeDragStop: OnNodeDrag<CanvasFlowNode>;
+  onSelectionDragStop: SelectionDragHandler<CanvasFlowNode>;
+  onBeforeDelete: OnBeforeDelete<CanvasFlowNode, LinkFlowEdge>;
   isValidConnection: (connection: Edge | Connection) => boolean;
   onAddPaths: (paths: string[], position: XYPosition) => void;
   onConnectStart: OnConnectStart;
   onConnectEnd: OnConnectEnd;
   snapGuides: SnapGuides | null;
-  notes: NoteRecord[];
 }
 
 export function CanvasBoard({
@@ -69,42 +67,18 @@ export function CanvasBoard({
   onConnectStart,
   onConnectEnd,
   snapGuides,
-  notes,
 }: CanvasBoardProps) {
   const board = useBoard();
   const { screenToFlowPosition } = useReactFlow();
   const addPathsRef = useRef(onAddPaths);
-  const [raisedNoteNodeId, setRaisedNoteNodeId] = useState<string | null>(null);
-  const lowerNoteTimerRef = useRef<number | null>(null);
-  const noteGroups = useMemo<NoteGroup[]>(() => {
-    const groups = new Map<string, NoteRecord[]>();
-    for (const note of notes) {
-      const list = groups.get(String(note.nodeId));
-      if (list) list.push(note);
-      else groups.set(String(note.nodeId), [note]);
-    }
-    return Array.from(groups, ([nodeId, nodeNotes]) => ({ nodeId, notes: nodeNotes }));
-  }, [notes]);
-
-  const cancelLowerNotes = () => {
-    if (lowerNoteTimerRef.current !== null) {
-      window.clearTimeout(lowerNoteTimerRef.current);
-      lowerNoteTimerRef.current = null;
-    }
-  };
-  const raiseNoteNode = (nodeId: string) => {
-    cancelLowerNotes();
-    setRaisedNoteNodeId(nodeId);
-  };
-  const scheduleLowerNotes = () => {
-    cancelLowerNotes();
-    lowerNoteTimerRef.current = window.setTimeout(() => {
-      setRaisedNoteNodeId(null);
-      lowerNoteTimerRef.current = null;
-    }, 180);
-  };
-
-  useEffect(() => () => cancelLowerNotes(), []);
+  const fitViewOptions = useMemo(
+    () => ({
+      padding: 0.25,
+      maxZoom: 1,
+      nodes: nodes.filter((node) => parseNoteNodeId(node.id) === null),
+    }),
+    [nodes],
+  );
   addPathsRef.current = onAddPaths;
   const screenToFlowRef = useRef(screenToFlowPosition);
   screenToFlowRef.current = screenToFlowPosition;
@@ -153,8 +127,6 @@ export function CanvasBoard({
         onConnect={onConnect}
         onConnectStart={onConnectStart}
         onConnectEnd={onConnectEnd}
-        onNodeMouseEnter={(_event, node) => raiseNoteNode(node.id)}
-        onNodeMouseLeave={() => scheduleLowerNotes()}
         onNodeDragStop={onNodeDragStop}
         onSelectionDragStop={onSelectionDragStop}
         onBeforeDelete={onBeforeDelete}
@@ -165,12 +137,17 @@ export function CanvasBoard({
         deleteKeyCode={['Backspace', 'Delete']}
         zoomOnDoubleClick={false}
         fitView
-        fitViewOptions={{ padding: 0.25, maxZoom: 1 }}
+        fitViewOptions={fitViewOptions}
         minZoom={0.2}
         maxZoom={2}
         onNodeContextMenu={(event, node) => {
           event.preventDefault();
-          board.openNodeMenu(node.id, event.clientX, event.clientY);
+          const noteId = parseNoteNodeId(node.id);
+          if (noteId === null) {
+            board.openNodeMenu(node.id, event.clientX, event.clientY);
+          } else {
+            board.openNoteMenu(noteId, event.clientX, event.clientY);
+          }
         }}
         onEdgeContextMenu={(event, edge) => {
           event.preventDefault();
@@ -204,14 +181,12 @@ export function CanvasBoard({
               style={{ top: snapGuides.horizontal }}
             />
           )}
-          <NoteCardsLayer
-            groups={noteGroups}
-            raisedNodeId={raisedNoteNodeId}
-            onRaise={raiseNoteNode}
-            onScheduleLower={scheduleLowerNotes}
-          />
         </ViewportPortal>
-        <Controls showInteractive={false} position="bottom-right" />
+        <Controls
+          showInteractive={false}
+          position="bottom-right"
+          fitViewOptions={fitViewOptions}
+        />
       </ReactFlow>
     </div>
   );

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useImageDataUrl } from '../hooks/useImageDataUrl';
 import { isImageExtension, isTextPreviewExtension } from '../lib/fileKind';
 import type { FileFlowNode, LinkFlowEdge } from '../lib/flow';
-import type { NoteRecord } from '../lib/types';
+import type { NoteEdgeRecord, NoteRecord } from '../lib/types';
 import { useBoard } from './BoardContext';
 import { FileKindIcon } from './FileKindIcon';
 
@@ -12,6 +12,7 @@ interface NodePreviewPanelProps {
   node: FileFlowNode;
   nodes: FileFlowNode[];
   edges: LinkFlowEdge[];
+  noteEdges: NoteEdgeRecord[];
   notes: NoteRecord[];
 }
 
@@ -25,7 +26,13 @@ interface TextFilePreview {
  * content and text nodes show a compact summary; both expose the node's short
  * description and detailed note cards.
  */
-export function NodePreviewPanel({ node, nodes, edges, notes }: NodePreviewPanelProps) {
+export function NodePreviewPanel({
+  node,
+  nodes,
+  edges,
+  noteEdges,
+  notes,
+}: NodePreviewPanelProps) {
   const board = useBoard();
   const record = node.data.record;
   const isFile = record.nodeType === 'file';
@@ -69,9 +76,15 @@ export function NodePreviewPanel({ node, nodes, edges, notes }: NodePreviewPanel
   const childCount = nodes.filter(
     (candidate) => candidate.data.record.parentId === record.id,
   ).length;
-  const relationCount = edges.filter(
-    (edge) => Number(edge.source) === record.id || Number(edge.target) === record.id,
-  ).length;
+  const relationCount =
+    edges.filter(
+      (edge) => Number(edge.source) === record.id || Number(edge.target) === record.id,
+    ).length +
+    noteEdges.filter(
+      (edge) =>
+        (edge.sourceKind === 'node' && edge.sourceId === record.id) ||
+        (edge.targetKind === 'node' && edge.targetId === record.id),
+    ).length;
   const parent =
     record.parentId === null
       ? null

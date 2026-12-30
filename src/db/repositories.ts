@@ -1,8 +1,11 @@
 import { canonicalPair } from '../lib/edges';
+import { compareNoteEndpoints } from '../lib/noteEdges';
 import type {
   EdgeRecord,
   FileOrigin,
   NoteContent,
+  NoteEdgeRecord,
+  NoteEndpointKind,
   NoteRecord,
   NodeRecord,
   NodeType,
@@ -53,12 +56,27 @@ interface EdgeRow {
 
 interface NoteRow {
   id: number;
-  nodeId: number;
+  projectId: number;
+  nodeId: number | null;
   title: string;
   contentJson: string;
   sortOrder: number;
   createdAt: number;
   updatedAt: number;
+  x: number | null;
+  y: number | null;
+}
+
+interface NoteEdgeRow {
+  id: number;
+  projectId: number;
+  sourceKind: string;
+  sourceId: number;
+  targetKind: string;
+  targetId: number;
+  sourceHandle: string | null;
+  targetHandle: string | null;
+  label: string;
 }
 
 function mapProject(row: ProjectRow): ProjectRecord {
@@ -142,12 +160,29 @@ function parseNoteContent(raw: string): NoteContent {
 function mapNote(row: NoteRow): NoteRecord {
   return {
     id: Number(row.id),
-    nodeId: Number(row.nodeId),
+    projectId: Number(row.projectId),
+    nodeId: row.nodeId === null || row.nodeId === undefined ? null : Number(row.nodeId),
     title: row.title,
     content: parseNoteContent(row.contentJson),
     sortOrder: Number(row.sortOrder),
     createdAt: Number(row.createdAt),
     updatedAt: Number(row.updatedAt),
+    x: row.x === null || row.x === undefined ? null : Number(row.x),
+    y: row.y === null || row.y === undefined ? null : Number(row.y),
+  };
+}
+
+function mapNoteEdge(row: NoteEdgeRow): NoteEdgeRecord {
+  return {
+    id: Number(row.id),
+    projectId: Number(row.projectId),
+    sourceKind: row.sourceKind === 'note' ? 'note' : 'node',
+    sourceId: Number(row.sourceId),
+    targetKind: row.targetKind === 'note' ? 'note' : 'node',
+    targetId: Number(row.targetId),
+    sourceHandle: row.sourceHandle,
+    targetHandle: row.targetHandle,
+    label: row.label,
   };
 }
 
@@ -207,10 +242,8 @@ export async function touchProject(db: SqlDb, id: number, now: number): Promise<
 }
 
 export async function deleteProject(db: SqlDb, id: number): Promise<void> {
-  await db.execute(
-    'DELETE FROM node_notes WHERE node_id IN (SELECT id FROM nodes WHERE project_id = $1)',
-    [id],
-  );
+  await db.execute('DELETE FROM note_edges WHERE project_id = $1', [id]);
+  await db.execute('DELETE FROM node_notes WHERE project_id = $1', [id]);
   await db.execute('DELETE FROM edges WHERE project_id = $1', [id]);
   await db.execute('DELETE FROM nodes WHERE project_id = $1', [id]);
   await db.execute('DELETE FROM projects WHERE id = $1', [id]);
@@ -356,6 +389,14 @@ export async function updateNodeWidth(db: SqlDb, id: number, width: number): Pro
 export async function deleteNode(db: SqlDb, id: number): Promise<void> {
   // Older databases may not have the FK constraint on parent_id, and SQLite's
   // foreign_keys pragma is per-connection, so clean both explicitly.
+  await db.execute(
+    `DELETE FROM note_edges
+     WHERE (source_kind = 'node' AND source_id = $1)
+        OR (target_kind = 'node' AND target_id = $2)
+        OR (source_kind = 'note' AND source_id IN (SELECT id FROM node_notes WHERE node_id = $3))
+        OR (target_kind = 'note' AND target_id IN (SELECT id FROM node_notes WHERE node_id = $4))`,
+    [id, id, id, id],
+  );
   await db.execute('DELETE FROM node_notes WHERE node_id = $1', [id]);
   await db.execute(
     "UPDATE nodes SET parent_id = NULL, parent_label = '' WHERE parent_id = $1",
@@ -441,17 +482,21 @@ export async function deleteEdge(db: SqlDb, id: number): Promise<void> {
 // ---------------------------------------------------------------- node notes
 
 export interface NewNoteInput {
-  nodeId: number;
+  projectId: number;
+  nodeId: number | null;
   title: string;
   content: NoteContent;
   sortOrder?: number;
   now: number;
+  x?: number | null;
+  y?: number | null;
 }
 
 export async function getNodeNote(db: SqlDb, id: number): Promise<NoteRecord | null> {
   const rows = await db.select<NoteRow[]>(
-    `SELECT id, node_id AS nodeId, title, content_json AS contentJson,
-            sort_order AS sortOrder, created_at AS createdAt, updated_at AS updatedAt
+    `SELECT id, project_id AS projectId, node_id AS nodeId, title,
+            content_json AS contentJson, sort_order AS sortOrder,
+            created_at AS createdAt, updated_at AS updatedAt, x, y
      FROM node_notes WHERE id = $1`,
     [id],
   );
@@ -460,12 +505,12 @@ export async function getNodeNote(db: SqlDb, id: number): Promise<NoteRecord | n
 
 export async function listNotes(db: SqlDb, projectId: number): Promise<NoteRecord[]> {
   const rows = await db.select<NoteRow[]>(
-    `SELECT n.id, n.node_id AS nodeId, n.title, n.content_json AS contentJson,
-            n.sort_order AS sortOrder, n.created_at AS createdAt, n.updated_at AS updatedAt
-     FROM node_notes n
-     JOIN nodes node ON node.id = n.node_id
-     WHERE node.project_id = $1
-     ORDER BY n.node_id, n.sort_order, n.id`,
+    `SELECT id, project_id AS projectId, node_id AS nodeId, title,
+            content_json AS contentJson, sort_order AS sortOrder,
+            created_at AS createdAt, updated_at AS updatedAt, x, y
+     FROM node_notes
+     WHERE project_id = $1
+     ORDER BY node_id, sort_order, id`,
     [projectId],
   );
   return rows.map(mapNote);
@@ -475,21 +520,25 @@ export async function insertNodeNote(db: SqlDb, input: NewNoteInput): Promise<No
   let sortOrder = input.sortOrder;
   if (sortOrder === undefined) {
     const rows = await db.select<Array<{ nextOrder: number | null }>>(
-      'SELECT MAX(sort_order) AS nextOrder FROM node_notes WHERE node_id = $1',
-      [input.nodeId],
+      'SELECT MAX(sort_order) AS nextOrder FROM node_notes WHERE project_id = $1 AND node_id IS $2',
+      [input.projectId, input.nodeId],
     );
     sortOrder = Number(rows[0]?.nextOrder ?? -1) + 1;
   }
   const result = await db.execute(
-    `INSERT INTO node_notes (node_id, title, content_json, sort_order, created_at, updated_at)
-     VALUES ($1, $2, $3, $4, $5, $6)`,
+    `INSERT INTO node_notes
+       (project_id, node_id, title, content_json, sort_order, created_at, updated_at, x, y)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
     [
+      input.projectId,
       input.nodeId,
       input.title,
       JSON.stringify(input.content),
       sortOrder,
       input.now,
       input.now,
+      input.x ?? null,
+      input.y ?? null,
     ],
   );
   const note = await getNodeNote(db, Number(result.lastInsertId));
@@ -514,5 +563,136 @@ export async function updateNodeNote(
 }
 
 export async function deleteNodeNote(db: SqlDb, id: number): Promise<void> {
+  await db.execute(
+    `DELETE FROM note_edges
+     WHERE (source_kind = 'note' AND source_id = $1)
+        OR (target_kind = 'note' AND target_id = $2)`,
+    [id, id],
+  );
   await db.execute('DELETE FROM node_notes WHERE id = $1', [id]);
+}
+
+export async function updateNoteOwner(
+  db: SqlDb,
+  id: number,
+  nodeId: number | null,
+): Promise<void> {
+  await db.execute('UPDATE node_notes SET node_id = $1 WHERE id = $2', [nodeId, id]);
+}
+
+export async function updateNotePosition(
+  db: SqlDb,
+  id: number,
+  x: number,
+  y: number,
+): Promise<void> {
+  await db.execute('UPDATE node_notes SET x = $1, y = $2 WHERE id = $3', [x, y, id]);
+}
+
+// ---------------------------------------------------------------- note edges
+
+export interface NewNoteEdgeInput {
+  projectId: number;
+  sourceKind: NoteEndpointKind;
+  sourceId: number;
+  targetKind: NoteEndpointKind;
+  targetId: number;
+  sourceHandle: string | null;
+  targetHandle: string | null;
+  label?: string;
+}
+
+export async function listNoteEdges(
+  db: SqlDb,
+  projectId: number,
+): Promise<NoteEdgeRecord[]> {
+  const rows = await db.select<NoteEdgeRow[]>(
+    `SELECT id, project_id AS projectId, source_kind AS sourceKind,
+            source_id AS sourceId, target_kind AS targetKind, target_id AS targetId,
+            source_handle AS sourceHandle, target_handle AS targetHandle, label
+     FROM note_edges WHERE project_id = $1 ORDER BY id`,
+    [projectId],
+  );
+  return rows.map(mapNoteEdge);
+}
+
+export async function getNoteEdge(
+  db: SqlDb,
+  id: number,
+): Promise<NoteEdgeRecord | null> {
+  const rows = await db.select<NoteEdgeRow[]>(
+    `SELECT id, project_id AS projectId, source_kind AS sourceKind,
+            source_id AS sourceId, target_kind AS targetKind, target_id AS targetId,
+            source_handle AS sourceHandle, target_handle AS targetHandle, label
+     FROM note_edges WHERE id = $1`,
+    [id],
+  );
+  return rows[0] ? mapNoteEdge(rows[0]) : null;
+}
+
+export async function insertNoteEdge(
+  db: SqlDb,
+  input: NewNoteEdgeInput,
+): Promise<NoteEdgeRecord> {
+  if (
+    input.sourceKind === input.targetKind &&
+    input.sourceId === input.targetId
+  ) {
+    throw new Error('不能连接自身');
+  }
+  if (input.sourceKind === 'node' && input.targetKind === 'node') {
+    throw new Error('说明连线至少需要一端是说明');
+  }
+
+  let sourceKind = input.sourceKind;
+  let sourceId = input.sourceId;
+  let targetKind = input.targetKind;
+  let targetId = input.targetId;
+  let sourceHandle = input.sourceHandle;
+  let targetHandle = input.targetHandle;
+  if (
+    compareNoteEndpoints(
+      { kind: sourceKind, id: sourceId },
+      { kind: targetKind, id: targetId },
+    ) > 0
+  ) {
+    sourceKind = input.targetKind;
+    sourceId = input.targetId;
+    targetKind = input.sourceKind;
+    targetId = input.sourceId;
+    sourceHandle = input.targetHandle;
+    targetHandle = input.sourceHandle;
+  }
+
+  const result = await db.execute(
+    `INSERT INTO note_edges
+       (project_id, source_kind, source_id, target_kind, target_id,
+        source_handle, target_handle, label)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [
+      input.projectId,
+      sourceKind,
+      sourceId,
+      targetKind,
+      targetId,
+      sourceHandle,
+      targetHandle,
+      input.label ?? '',
+    ],
+  );
+  const edge = await getNoteEdge(db, Number(result.lastInsertId));
+  if (!edge) throw new Error('创建说明连线失败');
+  return edge;
+}
+
+export async function updateNoteEdgeLabel(
+  db: SqlDb,
+  id: number,
+  label: string,
+): Promise<void> {
+  await db.execute('UPDATE note_edges SET label = $1 WHERE id = $2', [label, id]);
+}
+
+export async function deleteNoteEdge(db: SqlDb, id: number): Promise<void> {
+  await db.execute('DELETE FROM note_edges WHERE id = $1', [id]);
 }

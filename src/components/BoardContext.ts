@@ -17,7 +17,7 @@ export interface BoardActions {
   descendantCount(nodeId: string): number;
   toggleCollapsed(nodeId: string): void;
   noteCount(nodeId: string): number;
-  openNoteEditor(nodeId: string, noteId?: number): void;
+  openNoteEditor(nodeId: string | null, noteId?: number): void;
   removeNote(noteId: number): void;
   startEditingEdgeLabel(edgeId: string): void;
   stopEditingEdgeLabel(): void;
@@ -25,6 +25,7 @@ export interface BoardActions {
   clearSelection(): void;
   previewNode(nodeId: string): void;
   openNodeMenu(nodeId: string, clientX: number, clientY: number): void;
+  openNoteMenu(noteId: number, clientX: number, clientY: number): void;
   openEdgeMenu(edgeId: string, clientX: number, clientY: number): void;
   openPaneMenu(clientX: number, clientY: number): void;
 }

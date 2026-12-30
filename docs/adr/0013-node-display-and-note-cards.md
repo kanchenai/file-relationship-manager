@@ -2,7 +2,7 @@
 
 状态：已接受
 
-> 说明卡片的适用范围已由 [0017](./0017-node-preview-panel-and-all-node-notes.md) 扩展为所有节点；其余决策仍然有效。
+> 说明卡片的适用范围已由 [0017](./0017-node-preview-panel-and-all-node-notes.md) 扩展为所有节点；说明卡片的可拖动、所属实线和关联虚线由 [0018](./0018-notes-as-connectable-canvas-cards.md) 更新。其余决策仍然有效。
 
 ## 背景
 

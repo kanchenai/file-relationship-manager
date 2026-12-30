@@ -1129,13 +1129,16 @@ body.is-dragging-file * {
 
 /* ------------------------------------------------------------ note layer */
 
-.note-stack {
-  position: absolute;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.react-flow__node-note {
   width: 220px;
-  pointer-events: none;
+}
+
+.react-flow__node-note:hover {
+  z-index: 1000 !important;
+}
+
+.node-note-card:hover .node-handle {
+  opacity: 1;
 }
 
 .note-card {
@@ -1150,10 +1153,6 @@ body.is-dragging-file * {
   background: linear-gradient(165deg, rgba(18, 32, 55, 0.96), rgba(10, 20, 37, 0.97));
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
   color: var(--text);
-}
-
-.note-card.is-raised {
-  z-index: 2000;
 }
 
 .note-card-head {
