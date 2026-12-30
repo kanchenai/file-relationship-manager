@@ -259,7 +259,7 @@ describe('arrangeLayout', () => {
     expect(leftOnly.positions.get('left')).toEqual({ x: 0, y: 0 });
   });
 
-  it('packs preview children separately inside each parent-side group', () => {
+  it('keeps parent-side children in one column and staggers preview nodes', () => {
     const result = layoutArrangeForest(
       [
         tree(item('root', 0, 0, 80, 20), [
@@ -277,11 +277,11 @@ describe('arrangeLayout', () => {
       },
     );
 
-    expect(result.positions.get('root')).toEqual({ x: 140, y: 10 });
+    expect(result.positions.get('root')).toEqual({ x: 94, y: 0 });
     expect(result.positions.get('left-a')).toEqual({ x: 0, y: 0 });
-    expect(result.positions.get('left-b')).toEqual({ x: 70, y: 0 });
-    expect(result.positions.get('right-a')).toEqual({ x: 230, y: 0 });
-    expect(result.bounds).toEqual({ x: 0, y: 0, width: 290, height: 40 });
+    expect(result.positions.get('left-b')).toEqual({ x: 24, y: 50 });
+    expect(result.positions.get('right-a')).toEqual({ x: 184, y: 0 });
+    expect(result.bounds).toEqual({ x: 0, y: 0, width: 244, height: 90 });
   });
 
   it('stacks each parent-side group from top to bottom', () => {
@@ -298,7 +298,7 @@ describe('arrangeLayout', () => {
     // left-b is above left-a in the current layout, so it stays first.
     expect(result.positions.get('left-b')).toEqual({ x: 0, y: 0 });
     expect(result.positions.get('left-a')).toEqual({ x: 0, y: 40 });
-    expect(result.positions.get('root')).toEqual({ x: 60, y: 20 });
+    expect(result.positions.get('root')).toEqual({ x: 60, y: 0 });
     expect(result.bounds).toEqual({ x: 0, y: 0, width: 140, height: 60 });
   });
 });

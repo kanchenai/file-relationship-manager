@@ -3,10 +3,10 @@
  *
  * Each parent keeps its children on the side of the connection: left groups
  * sit to the left and right groups sit to the right, and each group runs from
- * top to bottom with the parent vertically centred on it. Children without a
- * recorded side keep the legacy centred layout. Rows of preview nodes (images,
- * text content and notes) are allowed to wrap into a compact local grid instead
- * of forming one very tall column.
+ * top to bottom starting at the parent's top edge. Each side group is a single
+ * column; preview nodes (images, text content and notes) may be horizontally
+ * staggered inside it. Children without a recorded side keep the legacy
+ * centred layout, where preview nodes can still form a compact local grid.
  */
 
 export type ArrangeLayoutKind = 'ordinary' | 'file' | 'text' | 'note';
@@ -43,6 +43,8 @@ export interface ArrangeLayoutOptions {
   /** Gaps inside a packed preview group. */
   previewColumnGap?: number;
   previewRowGap?: number;
+  /** Horizontal offset used to stagger preview nodes inside one side column. */
+  previewStagger?: number;
   /** Upper bound on the number of local preview columns. */
   maxPreviewColumns?: number;
 }
@@ -59,6 +61,7 @@ export const DEFAULT_ARRANGE_LAYOUT_OPTIONS: Required<ArrangeLayoutOptions> = {
   rootGap: 64,
   previewColumnGap: 20,
   previewRowGap: 16,
+  previewStagger: 24,
   maxPreviewColumns: 3,
 };
 
@@ -246,6 +249,31 @@ function measureTopDownGroup(
   return { sections, ...stacked, direction };
 }
 
+function measureSideColumn(
+  measuredChildren: MeasuredTree[],
+  options: Required<ArrangeLayoutOptions>,
+): TopDownGroup | null {
+  if (measuredChildren.length === 0) return null;
+  const measured = [...measuredChildren].sort((a, b) =>
+    compareTrees(a.tree, b.tree, 'left-to-right'),
+  );
+  let previewIndex = 0;
+  const sections = measured.map((child) => {
+    let x = 0;
+    if (child.tree.item.preview) {
+      if (previewIndex % 2 === 1) x = options.previewStagger;
+      previewIndex++;
+    }
+    return {
+      width: x + child.width,
+      height: child.height,
+      blocks: [{ measured: child, x, y: 0 }],
+    };
+  });
+  const stacked = stackSections(sections, options.siblingGap, 'left-to-right');
+  return { sections, ...stacked, direction: 'left-to-right' };
+}
+
 function measureTree(
   tree: ArrangeLayoutTree,
   options: Required<ArrangeLayoutOptions>,
@@ -259,15 +287,13 @@ function measureTree(
       measuredChildren.length > 0 &&
       measuredChildren.every((child) => child.tree.side !== undefined);
     if (allChildrenHaveSides) {
-      const left = measureTopDownGroup(
+      const left = measureSideColumn(
         measuredChildren.filter((child) => child.tree.side === 'left'),
         options,
-        'left-to-right',
       );
-      const right = measureTopDownGroup(
+      const right = measureSideColumn(
         measuredChildren.filter((child) => child.tree.side === 'right'),
         options,
-        'left-to-right',
       );
       const width = tree.item.width;
       const height = tree.item.height;
@@ -281,20 +307,20 @@ function measureTree(
         left?.height ?? 0,
         right?.height ?? 0,
       );
-      const nodeY = (blockHeight - height) / 2;
+      const nodeY = 0;
       const topDownGroups: { group: TopDownGroup; x: number; y: number }[] = [];
       if (left) {
         topDownGroups.push({
           group: left,
           x: 0,
-          y: (blockHeight - left.height) / 2,
+          y: 0,
         });
       }
       if (right && rightX !== null) {
         topDownGroups.push({
           group: right,
           x: rightX,
-          y: (blockHeight - right.height) / 2,
+          y: 0,
         });
       }
       return {
