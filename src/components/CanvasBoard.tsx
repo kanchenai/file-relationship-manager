@@ -40,9 +40,6 @@ const nodeTypes = {
 } satisfies NodeTypes;
 const edgeTypes = { link: LinkEdge } satisfies EdgeTypes;
 
-/** Roughly half a node card, so a file dropped at the cursor lands centered. */
-const DROP_OFFSET = { x: 110, y: 80 };
-
 export interface CanvasBoardProps {
   nodes: CanvasFlowNode[];
   edges: LinkFlowEdge[];
@@ -102,10 +99,7 @@ export function CanvasBoard({
           x: event.payload.position.x / dpr,
           y: event.payload.position.y / dpr,
         });
-        addPathsRef.current(event.payload.paths, {
-          x: flowPosition.x - DROP_OFFSET.x,
-          y: flowPosition.y - DROP_OFFSET.y,
-        });
+        addPathsRef.current(event.payload.paths, flowPosition);
       })
       .then((remove) => {
         if (cancelled) remove();

@@ -137,9 +137,9 @@ import { RemoveNodesDialog, type RemoveNodesChoice } from './RemoveNodesDialog';
 import { TextNodeDialog } from './TextNodeDialog';
 import { useToast } from './Toast';
 
-/** Where a dropped file card's top-left lands relative to the cursor. */
-const FILE_DROP_OFFSET = { x: FILE_NODE_WIDTH / 2, y: 44 };
 const LARGE_EXPANSION_THRESHOLD = 150;
+const EMPTY_FILE_NODE_HEIGHT_ESTIMATE = 59;
+const PENDING_CENTER_SETTLE_MS = 10_000;
 
 type MenuState =
   | { kind: 'node'; x: number; y: number; nodeId: string }
@@ -257,6 +257,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const renameCancelledRef = useRef(false);
   const connectionMadeRef = useRef(false);
   const measuredSizesRef = useRef(new Map<string, { width: number; height: number }>());
+  const pendingNodeCentersRef = useRef(new Map<string, XYPosition>());
   const activeDragIdsRef = useRef<Set<string>>(new Set());
   const activeNoteDragIdsRef = useRef<Set<number>>(new Set());
   const deletePromptResolverRef = useRef<((choice: RemoveNodesChoice) => void) | null>(null);
@@ -514,6 +515,34 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     });
   }, [notes, hiddenNodeIds]);
 
+  useEffect(() => {
+    const pending = pendingNodeCentersRef.current;
+    if (pending.size === 0) return;
+    let changed = false;
+    const centered: FileFlowNode[] = [];
+    const next = nodesRef.current.map((node) => {
+      const target = pending.get(node.id);
+      if (!target) return node;
+      const measured = measuredSizesRef.current.get(node.id);
+      if (!measured) return node;
+      const x = target.x - measured.width / 2;
+      const y = target.y - measured.height / 2;
+      if (
+        Math.abs(node.position.x - x) < 0.5 &&
+        Math.abs(node.position.y - y) < 0.5
+      ) {
+        return node;
+      }
+      changed = true;
+      const adjusted = { ...node, position: { x, y } };
+      centered.push(adjusted);
+      return adjusted;
+    });
+    if (!changed) return;
+    commitNodes(next);
+    void persistPositions(centered);
+  }, [nodes]);
+
   const parentPickerCandidates = useMemo(() => {
     if (!parentPickerNodeId) return [];
     const childId = Number(parentPickerNodeId);
@@ -716,6 +745,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       if (change.dragging === true) {
         hasDraggingChange = true;
         draggedIds.add(change.id);
+        pendingNodeCentersRef.current.delete(change.id);
         activeDragIdsRef.current.add(change.id);
       }
     }
@@ -972,6 +1002,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         const db = await openDatabase();
         dbRef.current = db;
         measuredSizesRef.current.clear();
+        pendingNodeCentersRef.current.clear();
         setNoteMeasurements(new Map());
         const loadedProject = await getProject(db, projectId);
         if (!loadedProject) {
@@ -1025,6 +1056,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   // ------------------------------------------------------------- node text
 
   function updateDescription(nodeId: string, description: string) {
+    pendingNodeCentersRef.current.delete(nodeId);
     const db = dbRef.current;
     if (!db) return;
     const target = nodesRef.current.find((node) => node.id === nodeId);
@@ -1045,6 +1077,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   }
 
   function updateContent(nodeId: string, content: string) {
+    pendingNodeCentersRef.current.delete(nodeId);
     const db = dbRef.current;
     if (!db) return;
     const next = nodesRef.current.map((node) =>
@@ -1061,6 +1094,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   }
 
   function updateName(nodeId: string, name: string) {
+    pendingNodeCentersRef.current.delete(nodeId);
     const db = dbRef.current;
     if (!db) return;
     const next = nodesRef.current.map((node) =>
@@ -1282,6 +1316,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   }
 
   function resizeImageNode(nodeId: string, width: number) {
+    pendingNodeCentersRef.current.delete(nodeId);
     const db = dbRef.current;
     if (!db) return;
     const clamped = Math.round(Math.max(80, Math.min(1200, width)));
@@ -1593,16 +1628,20 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       return [];
     }
 
-    const baseAbsolute = {
-      x: dropPoint.x - FILE_DROP_OFFSET.x,
-      y: dropPoint.y - FILE_DROP_OFFSET.y,
-    };
-    const positions = gridPositions(baseAbsolute, unique.length, 3, FILE_NODE_WIDTH + 20, 220);
+    // The first dropped file is centered on the pointer; additional files
+    // continue the usual grid to the right and down.
+    const targetCenters = gridPositions(
+      dropPoint,
+      unique.length,
+      3,
+      FILE_NODE_WIDTH + 20,
+      220,
+    );
     const created: NodeRecord[] = [];
 
     for (const [index, path] of unique.entries()) {
       const stat = statsByPath.get(path);
-      const position = positions[index];
+      const targetCenter = targetCenters[index];
       const origin = isPathInside(currentProject.rootPath, path) ? 'project' : 'external';
       const extension = extensionOf(path);
       let textContent: string | null = null;
@@ -1622,6 +1661,16 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           );
         }
       }
+      const initialHeight =
+        textContent !== null
+          ? TEXT_CONTENT_NODE_HEIGHT_ESTIMATE
+          : isImageExtension(extension)
+            ? FILE_NODE_HEIGHT_ESTIMATE
+            : EMPTY_FILE_NODE_HEIGHT_ESTIMATE;
+      const position = {
+        x: targetCenter.x - FILE_NODE_WIDTH / 2,
+        y: targetCenter.y - initialHeight / 2,
+      };
       try {
         const record = await insertNode(db, {
           projectId: currentProject.id,
@@ -1640,6 +1689,10 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         });
         existing.add(path);
         created.push(record);
+        pendingNodeCentersRef.current.set(String(record.id), targetCenter);
+        window.setTimeout(() => {
+          pendingNodeCentersRef.current.delete(String(record.id));
+        }, PENDING_CENTER_SETTLE_MS);
         if (textTruncated) {
           toast.push(`${basename(path)} 超过 200 KB，文本节点仅保留前 200 KB 内容`);
         }
@@ -2677,6 +2730,9 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         for (const id of getDescendantIds(records, node.data.record.id)) deleteIds.add(id);
       }
     }
+    for (const id of deleteIds) {
+      pendingNodeCentersRef.current.delete(String(id));
+    }
 
     const survivors = current
       .filter((node) => !deleteIds.has(node.data.record.id))
@@ -2950,6 +3006,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   // ------------------------------------------------------------- editing states
 
   function startEditingDescription(nodeId: string) {
+    pendingNodeCentersRef.current.delete(nodeId);
     setRenamingNodeId(null);
     setEditingEdgeId(null);
     setEditingContentNodeId(null);
@@ -2957,6 +3014,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   }
 
   function startEditingContent(nodeId: string) {
+    pendingNodeCentersRef.current.delete(nodeId);
     setRenamingNodeId(null);
     setEditingEdgeId(null);
     setEditingNodeId(null);
@@ -2964,6 +3022,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   }
 
   function startRenamingNode(nodeId: string) {
+    pendingNodeCentersRef.current.delete(nodeId);
     setEditingNodeId(null);
     setEditingContentNodeId(null);
     setEditingEdgeId(null);
