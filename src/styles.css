@@ -1321,7 +1321,16 @@ body.is-dragging-file * {
   background: #1b3352;
   border: 1px solid #4b83b8;
   opacity: 0;
+  transform-origin: center;
   transition: opacity 0.15s;
+}
+
+.react-flow__handle-left.node-handle {
+  transform: translate(-50%, -50%) scale(var(--canvas-handle-scale, 1));
+}
+
+.react-flow__handle-right.node-handle {
+  transform: translate(50%, -50%) scale(var(--canvas-handle-scale, 1));
 }
 
 .file-node:hover .node-handle,

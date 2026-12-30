@@ -6,6 +6,7 @@ import {
   ReactFlow,
   SelectionMode,
   useReactFlow,
+  useReactFlowStoreApi,
   ViewportPortal,
   type Connection,
   type Edge,
@@ -75,6 +76,7 @@ export function CanvasBoard({
 }: CanvasBoardProps) {
   const board = useBoard();
   const { screenToFlowPosition } = useReactFlow();
+  const flowStore = useReactFlowStoreApi();
   const addPathsRef = useRef(onAddPaths);
   const fitViewOptions = useMemo(
     () => ({
@@ -87,6 +89,24 @@ export function CanvasBoard({
   addPathsRef.current = onAddPaths;
   const screenToFlowRef = useRef(screenToFlowPosition);
   screenToFlowRef.current = screenToFlowPosition;
+
+  // Keep connection handles at a stable screen size while the canvas zooms.
+  useEffect(() => {
+    const root = document.documentElement;
+    const setHandleScale = (zoom: number) => {
+      root.style.setProperty('--canvas-handle-scale', String(1 / (zoom || 1)));
+    };
+    setHandleScale(flowStore.viewportStore.getState().transform[2]);
+    const unsubscribe = flowStore.viewportStore.subscribe((state, previous) => {
+      if (state.transform[2] !== previous.transform[2]) {
+        setHandleScale(state.transform[2]);
+      }
+    });
+    return () => {
+      unsubscribe();
+      root.style.removeProperty('--canvas-handle-scale');
+    };
+  }, [flowStore]);
 
   // Files dragged in from the OS (Finder / Explorer) arrive as Tauri events.
   useEffect(() => {
