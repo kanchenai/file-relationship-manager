@@ -138,7 +138,7 @@ import { TextNodeDialog } from './TextNodeDialog';
 import { useToast } from './Toast';
 
 const LARGE_EXPANSION_THRESHOLD = 150;
-const EMPTY_FILE_NODE_HEIGHT_ESTIMATE = 59;
+const EMPTY_FILE_CARD_HEIGHT_ESTIMATE = 39;
 const PENDING_CENTER_SETTLE_MS = 10_000;
 
 type MenuState =
@@ -518,15 +518,19 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   useEffect(() => {
     const pending = pendingNodeCentersRef.current;
     if (pending.size === 0) return;
+    const zoom = getZoom() || 1;
     let changed = false;
     const centered: FileFlowNode[] = [];
     const next = nodesRef.current.map((node) => {
       const target = pending.get(node.id);
       if (!target) return node;
-      const measured = measuredSizesRef.current.get(node.id);
+      const card = document.querySelector<HTMLElement>(
+        `.react-flow__node[data-id="${node.id}"] .file-node`,
+      );
+      const measured = card?.getBoundingClientRect() ?? null;
       if (!measured) return node;
-      const x = target.x - measured.width / 2;
-      const y = target.y - measured.height / 2;
+      const x = target.x - measured.width / zoom / 2;
+      const y = target.y - measured.height / zoom / 2;
       if (
         Math.abs(node.position.x - x) < 0.5 &&
         Math.abs(node.position.y - y) < 0.5
@@ -1663,29 +1667,30 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       }
       const initialHeight =
         textContent !== null
-          ? TEXT_CONTENT_NODE_HEIGHT_ESTIMATE
+          ? TEXT_CONTENT_NODE_HEIGHT_ESTIMATE - 20
           : isImageExtension(extension)
-            ? FILE_NODE_HEIGHT_ESTIMATE
-            : EMPTY_FILE_NODE_HEIGHT_ESTIMATE;
+            ? FILE_NODE_HEIGHT_ESTIMATE - 20
+            : EMPTY_FILE_CARD_HEIGHT_ESTIMATE;
       const position = {
         x: targetCenter.x - FILE_NODE_WIDTH / 2,
         y: targetCenter.y - initialHeight / 2,
       };
+      const isConvertedText = textContent !== null;
       try {
         const record = await insertNode(db, {
           projectId: currentProject.id,
           nodeType: 'file',
-          isText: textContent !== null,
-          path,
-          origin,
+          isText: isConvertedText,
+          path: isConvertedText ? newNodePath() : path,
+          origin: isConvertedText ? 'project' : origin,
           name: basename(path),
           extension,
-          size: stat?.size ?? null,
-          mtime: stat?.mtime ?? null,
+          size: isConvertedText ? null : (stat?.size ?? null),
+          mtime: isConvertedText ? null : (stat?.mtime ?? null),
           x: position.x,
           y: position.y,
           content: textContent ?? '',
-          missing: !stat?.exists,
+          missing: isConvertedText ? false : !stat?.exists,
         });
         existing.add(path);
         created.push(record);
