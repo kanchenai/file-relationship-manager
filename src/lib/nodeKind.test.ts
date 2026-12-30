@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  isFileLikeNode,
   isOrdinaryNode,
   isSyntheticNodePath,
   isTextContentNode,
@@ -13,8 +14,13 @@ describe('nodeKind', () => {
   });
 
   it('distinguishes ordinary nodes from file-like text nodes', () => {
-    expect(isOrdinaryNode({ nodeType: 'parent' })).toBe(true);
-    expect(isOrdinaryNode({ nodeType: 'file' })).toBe(false);
+    expect(isOrdinaryNode({ nodeType: 'parent', isText: false })).toBe(true);
+    expect(isOrdinaryNode({ nodeType: 'parent', isText: true })).toBe(false);
+    expect(isOrdinaryNode({ nodeType: 'file', isText: false })).toBe(false);
+    expect(isFileLikeNode({ nodeType: 'file', isText: false })).toBe(true);
+    expect(isFileLikeNode({ nodeType: 'file', isText: true })).toBe(true);
+    expect(isFileLikeNode({ nodeType: 'parent', isText: true })).toBe(true);
+    expect(isFileLikeNode({ nodeType: 'parent', isText: false })).toBe(false);
     expect(isTextContentNode({ isText: true })).toBe(true);
     expect(isTextContentNode({ isText: false })).toBe(false);
   });

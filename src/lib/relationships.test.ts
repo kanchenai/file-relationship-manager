@@ -31,32 +31,60 @@ describe('defaultsToOwnership', () => {
   it('makes a new ordinary-to-file line ownership only when the file is unowned', () => {
     expect(
       defaultsToOwnership(
-        { nodeType: 'parent' },
-        { nodeType: 'file', parentId: 5 },
+        { nodeType: 'parent', isText: false },
+        { nodeType: 'file', isText: false, parentId: 5 },
       ),
     ).toBe(false);
     expect(
       defaultsToOwnership(
-        { nodeType: 'file' },
-        { nodeType: 'file', parentId: null },
+        { nodeType: 'file', isText: false },
+        { nodeType: 'file', isText: false, parentId: null },
       ),
     ).toBe(false);
     expect(
       defaultsToOwnership(
-        { nodeType: 'file' },
-        { nodeType: 'parent', parentId: null },
+        { nodeType: 'file', isText: false },
+        { nodeType: 'parent', isText: false, parentId: null },
       ),
     ).toBe(false);
     expect(
       defaultsToOwnership(
-        { nodeType: 'parent' },
-        { nodeType: 'parent', parentId: null },
+        { nodeType: 'parent', isText: false },
+        { nodeType: 'parent', isText: false, parentId: null },
       ),
     ).toBe(false);
     expect(
       defaultsToOwnership(
-        { nodeType: 'parent' },
-        { nodeType: 'file', parentId: null },
+        { nodeType: 'parent', isText: false },
+        { nodeType: 'file', isText: false, parentId: null },
+      ),
+    ).toBe(true);
+  });
+
+  it('treats an unowned text node as file-like but never as the parent', () => {
+    expect(
+      defaultsToOwnership(
+        { nodeType: 'parent', isText: false },
+        { nodeType: 'file', isText: true, parentId: null },
+      ),
+    ).toBe(true);
+    expect(
+      defaultsToOwnership(
+        { nodeType: 'file', isText: true },
+        { nodeType: 'parent', isText: false, parentId: null },
+      ),
+    ).toBe(false);
+    expect(
+      defaultsToOwnership(
+        { nodeType: 'parent', isText: false },
+        { nodeType: 'file', isText: true, parentId: 9 },
+      ),
+    ).toBe(false);
+    // Even malformed legacy rows are treated by the text flag.
+    expect(
+      defaultsToOwnership(
+        { nodeType: 'parent', isText: false },
+        { nodeType: 'parent', isText: true, parentId: null },
       ),
     ).toBe(true);
   });
@@ -94,6 +122,19 @@ describe('getOwnershipCandidates', () => {
     });
     expect(
       getOwnershipCandidates(ordinary, textNode, [ordinary, textNode]),
+    ).toEqual([{ parentId: 1, childId: 2 }]);
+  });
+
+  it('never treats a text node as a parent candidate', () => {
+    const ordinary = node({ id: 1, nodeType: 'parent', parentId: null });
+    const malformedText = node({
+      id: 2,
+      nodeType: 'parent',
+      isText: true,
+      parentId: null,
+    });
+    expect(
+      getOwnershipCandidates(ordinary, malformedText, [ordinary, malformedText]),
     ).toEqual([{ parentId: 1, childId: 2 }]);
   });
 

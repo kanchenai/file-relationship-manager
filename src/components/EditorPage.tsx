@@ -1118,7 +1118,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     const db = dbRef.current;
     const current = nodesRef.current;
     const node = current.find((item) => item.id === nodeId);
-    if (!db || !node || node.data.record.nodeType === 'file') return;
+    if (!db || !node || !canNodeBeParent(node.data.record)) return;
     const records = current.map((item) => item.data.record);
     const hasDescendants = records.some((record) => record.parentId === node.data.record.id);
     if (!hasDescendants) return;
@@ -3242,7 +3242,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           onSelect: () => openNoteEditor(current.nodeId),
         },
       );
-      if (record.nodeType === 'parent') {
+      if (canNodeBeParent(record)) {
         items.push({
           label: '添加子节点…',
           icon: <Plus size={15} />,

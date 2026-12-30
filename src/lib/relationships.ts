@@ -1,8 +1,8 @@
 import { wouldCreateCycle } from './hierarchy';
-import { isOrdinaryNode } from './nodeKind';
+import { isFileLikeNode, isOrdinaryNode } from './nodeKind';
 import type { NodeRecord } from './types';
 
-type RelationshipNode = Pick<NodeRecord, 'id' | 'nodeType' | 'parentId'>;
+type RelationshipNode = Pick<NodeRecord, 'id' | 'nodeType' | 'isText' | 'parentId'>;
 
 export interface OwnershipCandidate {
   parentId: number;
@@ -15,10 +15,10 @@ export interface OwnershipCandidate {
  * and can be changed later from the edge menu.
  */
 export function defaultsToOwnership(
-  source: Pick<NodeRecord, 'nodeType'>,
-  target: Pick<NodeRecord, 'nodeType' | 'parentId'>,
+  source: Pick<NodeRecord, 'nodeType' | 'isText'>,
+  target: Pick<NodeRecord, 'nodeType' | 'isText' | 'parentId'>,
 ): boolean {
-  return isOrdinaryNode(source) && target.nodeType === 'file' && target.parentId === null;
+  return isOrdinaryNode(source) && isFileLikeNode(target) && target.parentId === null;
 }
 
 /**

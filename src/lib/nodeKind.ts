@@ -8,8 +8,17 @@ export function isSyntheticNodePath(path: string): boolean {
 }
 
 /** Ordinary nodes: manually created groups and nodes created from dropped folders. */
-export function isOrdinaryNode(record: Pick<NodeRecord, 'nodeType'>): boolean {
-  return record.nodeType === 'parent';
+export function isOrdinaryNode(
+  record: Pick<NodeRecord, 'nodeType' | 'isText'>,
+): boolean {
+  return record.nodeType === 'parent' && !record.isText;
+}
+
+/** File, image, and text nodes; text nodes are file-like for ownership rules. */
+export function isFileLikeNode(
+  record: Pick<NodeRecord, 'nodeType' | 'isText'>,
+): boolean {
+  return record.isText || record.nodeType === 'file';
 }
 
 /** Content-bearing text nodes. They are file-like (node_type='file'). */

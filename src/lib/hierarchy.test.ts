@@ -51,6 +51,9 @@ describe('hierarchy', () => {
     expect(
       canNodeBeParent(node({ id: 6, parentId: null, nodeType: 'file', isText: true })),
     ).toBe(false);
+    expect(
+      canNodeBeParent(node({ id: 7, parentId: null, nodeType: 'parent', isText: true })),
+    ).toBe(false);
   });
 
   it('finds direct children and all descendants', () => {
