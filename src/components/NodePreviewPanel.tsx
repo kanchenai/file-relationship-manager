@@ -132,6 +132,11 @@ export function NodePreviewPanel({
           </button>
         </div>
         <div className="node-preview-content-body">
+          <NodeRelationshipSummary
+            childCount={childCount}
+            relationCount={relationCount}
+            parentName={parent?.name ?? null}
+          />
           {isTextContent ? (
             <TextContentPreview node={node} />
           ) : isDiskFile ? (
@@ -145,13 +150,7 @@ export function NodePreviewPanel({
               textPreview={textPreview}
               textError={textError}
             />
-          ) : (
-            <OrdinaryNodeSummary
-              childCount={childCount}
-              relationCount={relationCount}
-              parentName={parent?.name ?? null}
-            />
-          )}
+          ) : null}
         </div>
       </section>
 
@@ -285,7 +284,7 @@ function FilePreviewContent({
   );
 }
 
-function OrdinaryNodeSummary({
+function NodeRelationshipSummary({
   childCount,
   relationCount,
   parentName,
@@ -295,28 +294,19 @@ function OrdinaryNodeSummary({
   parentName: string | null;
 }) {
   return (
-    <div className="node-preview-summary">
-      <div className="node-preview-summary-grid">
-        <div className="node-preview-stat">
-          <span>子节点</span>
-          <strong>{childCount}</strong>
-        </div>
-        <div className="node-preview-stat">
-          <span>关联关系</span>
-          <strong>{relationCount}</strong>
-        </div>
+    <div className="node-preview-relations" aria-label="归属与关联">
+      <div className="node-preview-relation">
+        <span>父节点</span>
+        <strong title={parentName ?? '无'}>{parentName ?? '无'}</strong>
       </div>
-      {parentName && (
-        <div className="node-preview-parent">
-          <span>父节点</span>
-          <strong>{parentName}</strong>
-        </div>
-      )}
-      {childCount === 0 && relationCount === 0 && !parentName && (
-        <p className="node-preview-summary-empty">
-          这是一个普通节点，可以在画布上与文件、普通节点或文本节点建立连接。
-        </p>
-      )}
+      <div className="node-preview-relation">
+        <span>子节点</span>
+        <strong>{childCount}</strong>
+      </div>
+      <div className="node-preview-relation">
+        <span>关联关系</span>
+        <strong>{relationCount}</strong>
+      </div>
     </div>
   );
 }

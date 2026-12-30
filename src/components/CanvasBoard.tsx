@@ -23,6 +23,7 @@ import {
 import { getCurrentWebview } from '@tauri-apps/api/webview';
 import { useEffect, useMemo, useRef } from 'react';
 import { parseNoteNodeId, type CanvasFlowNode, type LinkFlowEdge } from '../lib/flow';
+import { normalizeDropPosition } from '../lib/dragDropPosition';
 import type { SnapGuides } from '../lib/snapping';
 import { useBoard } from './BoardContext';
 import { FileNode } from './FileNode';
@@ -94,11 +95,12 @@ export function CanvasBoard({
     getCurrentWebview()
       .onDragDropEvent((event) => {
         if (event.payload.type !== 'drop') return;
-        const dpr = window.devicePixelRatio || 1;
-        const flowPosition = screenToFlowRef.current({
-          x: event.payload.position.x / dpr,
-          y: event.payload.position.y / dpr,
-        });
+        const clientPosition = normalizeDropPosition(
+          event.payload.position,
+          window.devicePixelRatio || 1,
+          navigator.userAgent,
+        );
+        const flowPosition = screenToFlowRef.current(clientPosition);
         addPathsRef.current(event.payload.paths, flowPosition);
       })
       .then((remove) => {

@@ -129,12 +129,11 @@ export function FileTreePanel({
           type="button"
           className="tree-panel-expand"
           onClick={() => setCollapsed(false)}
-          title="展开项目文件"
-          aria-label="展开项目文件"
+          title="展开文件目录"
+          aria-label="展开文件目录"
           aria-expanded={false}
         >
           <ChevronRight size={14} />
-          <span className="tree-panel-vertical-label">项目文件</span>
         </button>
       </aside>
     );
@@ -142,19 +141,22 @@ export function FileTreePanel({
 
   return (
     <aside className="file-tree-panel">
-      <button
-        type="button"
-        className="panel-header tree-panel-toggle"
-        onClick={() => setCollapsed(true)}
-        title="收起项目文件"
-        aria-expanded
-      >
+      <div className="panel-header tree-panel-header">
         <span>项目文件</span>
-        <span className="panel-hint tree-panel-toggle-hint">
-          拖到画布
-          <ChevronLeft size={13} />
+        <span className="tree-panel-header-actions">
+          <span className="panel-hint">拖到画布</span>
+          <button
+            type="button"
+            className="tree-panel-collapse"
+            onClick={() => setCollapsed(true)}
+            title="收起文件目录"
+            aria-label="收起文件目录"
+            aria-expanded
+          >
+            <ChevronLeft size={14} />
+          </button>
         </span>
-      </button>
+      </div>
       {tree.length === 0 ? (
         <div className="tree-empty">这个文件夹里没有可显示的文件</div>
       ) : (
