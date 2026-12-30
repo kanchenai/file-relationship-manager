@@ -422,6 +422,7 @@ textarea {
 .file-tree-panel {
   width: 280px;
   flex-shrink: 0;
+  position: relative;
   background: var(--panel);
   border-right: 1px solid var(--border);
   display: flex;
@@ -450,44 +451,36 @@ textarea {
   gap: 10px;
 }
 
-.tree-panel-header-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.tree-panel-collapse,
-.tree-panel-expand {
-  flex-shrink: 0;
+.tree-panel-toggle {
+  position: absolute;
+  top: 50%;
+  right: -24px;
+  z-index: 5;
   width: 24px;
-  height: 24px;
+  height: 36px;
   padding: 0;
+  transform: translateY(-50%);
   border: 1px solid #263c5c;
-  border-radius: 6px;
-  background: rgba(12, 24, 43, 0.45);
+  border-left: 0;
+  border-radius: 0 7px 7px 0;
+  background: rgba(12, 24, 43, 0.92);
   color: var(--muted);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
+  box-shadow: 4px 0 12px rgba(0, 0, 0, 0.2);
 }
 
-.tree-panel-collapse:hover,
-.tree-panel-expand:hover {
+.tree-panel-toggle:hover {
   color: var(--text);
   border-color: #3a6a9a;
   background: rgba(56, 189, 248, 0.08);
 }
 
-.tree-panel-collapse:focus-visible,
-.tree-panel-expand:focus-visible {
+.tree-panel-toggle:focus-visible {
   outline: 2px solid #7dd3fc;
   outline-offset: 2px;
-}
-
-.tree-panel-expand {
-  margin: 8px auto 0;
 }
 
 .panel-hint {
