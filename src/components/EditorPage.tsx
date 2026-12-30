@@ -14,10 +14,8 @@ import {
   ArrowLeft,
   Box,
   CircleAlert,
-  ExternalLink,
   FileSearch,
   FileText,
-  FolderOpen,
   GitBranch,
   Link2,
   LayoutGrid,
@@ -3439,30 +3437,6 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     }
   }
 
-  async function openFile(nodeId: string) {
-    const node = nodesRef.current.find((item) => item.id === nodeId);
-    if (!node || node.data.record.nodeType === 'parent' || node.data.record.isText) return;
-    if (node.data.record.missing) {
-      toast.push('文件缺失，无法打开', 'error');
-      return;
-    }
-    try {
-      await invoke('open_path', { path: node.data.record.path });
-    } catch (error) {
-      toast.push(`无法打开文件：${String(error)}`, 'error');
-    }
-  }
-
-  async function revealFile(nodeId: string) {
-    const node = nodesRef.current.find((item) => item.id === nodeId);
-    if (!node || node.data.record.nodeType === 'parent' || node.data.record.isText) return;
-    try {
-      await invoke('reveal_path', { path: node.data.record.path });
-    } catch (error) {
-      toast.push(`无法在访达中显示：${String(error)}`, 'error');
-    }
-  }
-
   // ------------------------------------------------------------- editing states
 
   function startEditingDescription(nodeId: string) {
@@ -3610,11 +3584,6 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     }
   }
 
-  function openParentPicker(nodeId: string) {
-    setParentPickerNodeId(nodeId);
-    setMenu(null);
-  }
-
   function buildMenuItems(current: MenuState): ContextMenuItem[] {
     if (current.kind === 'note') {
       const note = notesRef.current.find((item) => item.id === current.noteId);
@@ -3658,98 +3627,33 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     if (current.kind === 'node') {
       const node = nodesRef.current.find((item) => item.id === current.nodeId);
       if (!node) return [];
-      const record = node.data.record;
-      const isDiskFile = record.nodeType === 'file' && !record.isText;
-      const items: ContextMenuItem[] = [];
-      if (isDiskFile) {
-        items.push(
-          {
-            label: '打开',
-            icon: <ExternalLink size={15} />,
-            onSelect: () => void openFile(current.nodeId),
-          },
-          {
-            label: '在访达 / 资源管理器中显示',
-            icon: <FolderOpen size={15} />,
-            onSelect: () => void revealFile(current.nodeId),
-          },
-        );
-      }
-      items.push(
-        {
-          label: '重命名',
-          icon: <Pencil size={15} />,
-          onSelect: () => startRenamingNode(current.nodeId),
-        },
-      );
-      if (record.isText) {
-        items.push({
-          label: '编辑内容',
-          icon: <Pencil size={15} />,
-          onSelect: () => startEditingContent(current.nodeId),
-        });
-      }
-      items.push(
-        {
-          label: '编辑说明',
-          icon: <Pencil size={15} />,
-          onSelect: () => startEditingDescription(current.nodeId),
-        },
-        {
-          label: '添加说明节点',
-          icon: <StickyNote size={15} />,
-          onSelect: () => openNoteEditor(current.nodeId),
-        },
-      );
-      if (canNodeBeParent(record)) {
-        items.push({
-          label: '添加子节点…',
-          icon: <Plus size={15} />,
-          onSelect: () => {
-            setChildPickerParentId(current.nodeId);
-            setMenu(null);
-          },
-        });
-      }
       const canArrangeChildren =
         nodesRef.current.some(
           (node) => node.data.record.parentId === Number(current.nodeId),
         ) ||
         notesRef.current.some((note) => note.nodeId === Number(current.nodeId));
-      if (canArrangeChildren) {
-        items.push({
-          label: '整理此节点下',
-          icon: <LayoutGrid size={15} />,
-          onSelect: () => arrangeSubtree(current.nodeId),
-        });
-      }
-      if (record.parentId === null) {
-        items.push({
-          label: '归属到父节点…',
-          icon: <GitBranch size={15} />,
-          onSelect: () => openParentPicker(current.nodeId),
-        });
-      } else {
-        items.push(
-          {
-            label: '更改父节点…',
-            icon: <GitBranch size={15} />,
-            onSelect: () => openParentPicker(current.nodeId),
-          },
-          {
-            label: '解除归属',
-            icon: <Unlink size={15} />,
-            onSelect: () => clearParent(current.nodeId),
-          },
-        );
-      }
-      items.push({
-        label: '移除节点',
-        icon: <Trash2 size={15} />,
-        danger: true,
-        onSelect: () => removeNode(current.nodeId),
-      });
-      return items;
+      return [
+        {
+          label: '重命名',
+          icon: <Pencil size={15} />,
+          onSelect: () => startRenamingNode(current.nodeId),
+        },
+        ...(canArrangeChildren
+          ? [
+              {
+                label: '整理',
+                icon: <LayoutGrid size={15} />,
+                onSelect: () => arrangeSubtree(current.nodeId),
+              },
+            ]
+          : []),
+        {
+          label: '移除',
+          icon: <Trash2 size={15} />,
+          danger: true,
+          onSelect: () => removeNode(current.nodeId),
+        },
+      ];
     }
     if (current.kind === 'edge') {
       const noteOwnerId = parseNoteOwnerEdgeId(current.edgeId);
