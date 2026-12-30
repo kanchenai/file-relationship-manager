@@ -3231,38 +3231,12 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
 
           <button
             className="ghost-btn"
-            onClick={() => void createManualNode()}
-            title="新建一个普通节点（不需要关联文件）"
-          >
-            <Box size={15} />
-            新建普通节点
-          </button>
-
-          <button
-            className="ghost-btn"
-            onClick={() => openTextNodeDialog(viewportCenterFlow())}
-            title="新建一个包含标题和内容的文本节点"
-          >
-            <FileText size={15} />
-            新建文本节点
-          </button>
-
-          <button
-            className="ghost-btn"
             onClick={() => void refresh(false)}
             disabled={refreshing}
             title="重新扫描项目文件夹"
           >
             <RefreshCw size={15} className={refreshing ? 'spin' : ''} />
             刷新
-          </button>
-          <button
-            className="primary-btn"
-            onClick={() => openAddDialog('project')}
-            title="把文件添加到画布"
-          >
-            <Plus size={16} />
-            添加文件
           </button>
         </header>
 
