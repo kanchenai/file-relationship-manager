@@ -9,7 +9,7 @@ import {
   type XYPosition,
 } from '@xyflow/react';
 import { invoke } from '@tauri-apps/api/core';
-import { confirm, open as openDialog } from '@tauri-apps/plugin-dialog';
+import { confirm } from '@tauri-apps/plugin-dialog';
 import {
   ArrowLeft,
   Box,
@@ -165,6 +165,7 @@ interface AddDialogState {
   tab: AddFilesTab;
   /** Drop point in flow coordinates; added nodes land here. */
   anchor: XYPosition;
+  connection: ConnectionDraftState | null;
 }
 
 interface TextNodeDialogState {
@@ -1704,17 +1705,24 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       return [];
     }
 
-    // The first dropped file is centered on the pointer; additional files
-    // continue the usual grid to the right and down.
+    // Without a connection handle placement, the first dropped file is
+    // centered on the pointer; additional files continue the grid.
+    const placement = handlePlacement;
+    const baseCenter = placement
+      ? {
+          x:
+            placement.point.x +
+            (placement.handle === 'left' ? FILE_NODE_WIDTH / 2 : -FILE_NODE_WIDTH / 2),
+          y: placement.point.y,
+        }
+      : dropPoint;
     const targetCenters = gridPositions(
-      dropPoint,
+      baseCenter,
       unique.length,
       3,
       FILE_NODE_WIDTH + 20,
       220,
     );
-    const placement =
-      handlePlacement && unique.length === 1 ? handlePlacement : null;
     const created: NodeRecord[] = [];
 
     for (const [index, path] of unique.entries()) {
@@ -1745,10 +1753,11 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           : isImageExtension(extension)
             ? FILE_NODE_HEIGHT_ESTIMATE - 20
             : EMPTY_FILE_CARD_HEIGHT_ESTIMATE;
-      const position = placement
+      const nodePlacement = placement && index === 0 ? placement : null;
+      const position = nodePlacement
         ? handleAlignedPosition(
-            placement.point,
-            placement.handle,
+            nodePlacement.point,
+            nodePlacement.handle,
             FILE_NODE_WIDTH,
             initialHeight,
           )
@@ -1777,8 +1786,8 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         created.push(record);
         pendingNodePlacementsRef.current.set(
           String(record.id),
-          placement
-            ? { kind: 'handle', point: placement.point, handle: placement.handle }
+          nodePlacement
+            ? { kind: 'handle', point: nodePlacement.point, handle: nodePlacement.handle }
             : { kind: 'center', point: targetCenter },
         );
         window.setTimeout(() => {
@@ -2036,6 +2045,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     paths: string[],
     dropPoint: XYPosition,
     convertTextFiles = false,
+    connection: ConnectionDraftState | null = null,
   ) {
     const db = dbRef.current;
     const currentProject = projectRef.current;
@@ -2056,8 +2066,22 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     for (const directory of directories) {
       await expandFolder(directory, basename(directory), dropPoint);
     }
+    let createdFiles: NodeRecord[] = [];
     if (files.length > 0) {
-      await addFileNodes(files, dropPoint, statByPath, convertTextFiles);
+      createdFiles = await addFileNodes(
+        files,
+        dropPoint,
+        statByPath,
+        convertTextFiles,
+        connection
+          ? { point: dropPoint, handle: targetHandleForSource(connection.sourceHandleId) }
+          : null,
+      );
+    }
+    if (connection) {
+      for (const record of createdFiles) {
+        await assignParent(String(record.id), Number(connection.sourceId));
+      }
     }
     // Dropping files/folders refreshes the project tree and every node's
     // existence/size/mtime so the user never has to press 刷新 afterwards.
@@ -2776,41 +2800,6 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     }
   }
 
-  async function createFileFromConnection(draft: ConnectionDraftState) {
-    const db = dbRef.current;
-    const currentProject = projectRef.current;
-    if (!db || !currentProject) return;
-    let selected: string | null = null;
-    try {
-      const result = await openDialog({
-        multiple: false,
-        title: '选择文件并新建文件节点',
-      });
-      if (typeof result === 'string') selected = result;
-    } catch (error) {
-      toast.push(`选择文件失败：${String(error)}`, 'error');
-      return;
-    }
-    if (!selected) return;
-
-    let stats: PathStat[] = [];
-    try {
-      stats = await invoke<PathStat[]>('stat_paths', { paths: [selected] });
-    } catch (error) {
-      toast.push(`读取文件信息失败：${String(error)}`, 'error');
-      return;
-    }
-    const statByPath = new Map(stats.map((stat) => [stat.path, stat]));
-    const created = await addFileNodes([selected], draft.flowPosition, statByPath, false, {
-      point: draft.flowPosition,
-      handle: targetHandleForSource(draft.sourceHandleId),
-    });
-    if (created[0]) {
-      await assignParent(String(created[0].id), Number(draft.sourceId));
-    }
-    await refresh(false);
-  }
-
   // ------------------------------------------------------------- deleting
 
   function requestRemoveChoice(selected: FileFlowNode[]): Promise<RemoveNodesChoice> {
@@ -3188,10 +3177,14 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     commitNodes(next);
   }
 
-  function openAddDialog(tab: AddFilesTab, dropPoint?: XYPosition) {
+  function openAddDialog(
+    tab: AddFilesTab,
+    dropPoint?: XYPosition,
+    connection: ConnectionDraftState | null = null,
+  ) {
     setMenu(null);
     setConnectionMenu(null);
-    setAddDialog({ tab, anchor: dropPoint ?? viewportCenterFlow() });
+    setAddDialog({ tab, anchor: dropPoint ?? viewportCenterFlow(), connection });
   }
 
   function goToNextMatch() {
@@ -3580,7 +3573,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       {
         label: '文件节点…',
         icon: <Plus size={15} />,
-        onSelect: () => void createFileFromConnection(draft),
+        onSelect: () => openAddDialog('project', draft.flowPosition, draft),
       },
       {
         label: '文本节点…',
@@ -3990,8 +3983,12 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
             projectFiles={projectFiles}
             initialTab={addDialog.tab}
             onClose={() => setAddDialog(null)}
-            onAddProjectFiles={(paths) => void addPaths(paths, addDialog.anchor)}
-            onAddExternalFiles={(paths) => void addPaths(paths, addDialog.anchor)}
+            onAddProjectFiles={(paths) =>
+              void addPaths(paths, addDialog.anchor, false, addDialog.connection)
+            }
+            onAddExternalFiles={(paths) =>
+              void addPaths(paths, addDialog.anchor, false, addDialog.connection)
+            }
           />
         )}
 
