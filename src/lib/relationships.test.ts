@@ -8,6 +8,7 @@ function node(
   return {
     projectId: 1,
     path: `/proj/${partial.id}`,
+    isText: false,
     origin: 'project',
     parentLabel: '',
     name: `node-${partial.id}`,
@@ -26,13 +27,7 @@ function node(
 }
 
 describe('defaultsToOwnership', () => {
-  it('makes a new text-to-file line ownership only when the file is unowned', () => {
-    expect(
-      defaultsToOwnership(
-        { nodeType: 'parent' },
-        { nodeType: 'file', parentId: null },
-      ),
-    ).toBe(true);
+  it('makes a new ordinary-to-file line ownership only when the file is unowned', () => {
     expect(
       defaultsToOwnership(
         { nodeType: 'parent' },
@@ -57,29 +52,48 @@ describe('defaultsToOwnership', () => {
         { nodeType: 'parent', parentId: null },
       ),
     ).toBe(false);
+    expect(
+      defaultsToOwnership(
+        { nodeType: 'parent' },
+        { nodeType: 'file', parentId: null },
+      ),
+    ).toBe(true);
   });
 });
 
 describe('getOwnershipCandidates', () => {
-  it('offers only the text parent for a free file', () => {
-    const text = node({ id: 1, nodeType: 'parent', parentId: null });
+  it('offers only the ordinary parent for a free file', () => {
+    const ordinary = node({ id: 1, nodeType: 'parent', parentId: null });
     const file = node({ id: 2, nodeType: 'file', parentId: null });
-    expect(getOwnershipCandidates(file, text, [text, file])).toEqual([
+    expect(getOwnershipCandidates(file, ordinary, [ordinary, file])).toEqual([
       { parentId: 1, childId: 2 },
     ]);
     const parentedFile = node({ id: 2, nodeType: 'file', parentId: 4 });
     expect(
-      getOwnershipCandidates(parentedFile, text, [text, parentedFile]),
+      getOwnershipCandidates(parentedFile, ordinary, [ordinary, parentedFile]),
     ).toEqual([]);
   });
 
-  it('offers both directions between two unowned text nodes', () => {
+  it('offers both directions between two unowned ordinary nodes', () => {
     const first = node({ id: 1, nodeType: 'parent', parentId: null });
     const second = node({ id: 2, nodeType: 'parent', parentId: null });
     expect(getOwnershipCandidates(first, second, [first, second])).toEqual([
       { parentId: 1, childId: 2 },
       { parentId: 2, childId: 1 },
     ]);
+  });
+
+  it('can make a text node a child but not a parent', () => {
+    const ordinary = node({ id: 1, nodeType: 'parent', parentId: null });
+    const textNode = node({
+      id: 2,
+      nodeType: 'file',
+      isText: true,
+      parentId: null,
+    });
+    expect(
+      getOwnershipCandidates(ordinary, textNode, [ordinary, textNode]),
+    ).toEqual([{ parentId: 1, childId: 2 }]);
   });
 
   it('does not offer a direction whose child already has a parent or a cycle', () => {

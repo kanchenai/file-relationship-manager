@@ -16,6 +16,7 @@ function node(
   return {
     projectId: 1,
     nodeType: 'file',
+    isText: false,
     path: `/proj/${partial.id}`,
     origin: 'project',
     parentLabel: '',
@@ -43,9 +44,12 @@ const nodes = [
 ];
 
 describe('hierarchy', () => {
-  it('only allows non-file nodes to own children', () => {
+  it('only allows ordinary nodes to own children', () => {
     expect(canNodeBeParent(nodes[0])).toBe(true);
     expect(canNodeBeParent(nodes[2])).toBe(false);
+    expect(
+      canNodeBeParent(node({ id: 6, parentId: null, nodeType: 'file', isText: true })),
+    ).toBe(false);
   });
 
   it('finds direct children and all descendants', () => {

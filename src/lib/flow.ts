@@ -5,7 +5,7 @@ export type FileNodeData = {
   record: NodeRecord;
 };
 
-export type FileFlowNode = Node<FileNodeData, 'file' | 'parent'>;
+export type FileFlowNode = Node<FileNodeData, 'file' | 'parent' | 'text'>;
 
 export type LinkEdgeData = {
   label: string;
@@ -43,6 +43,15 @@ export function isNoteNodeId(id: string): boolean {
 }
 
 export function toFlowNode(record: NodeRecord): FileFlowNode {
+  if (record.isText) {
+    return {
+      id: String(record.id),
+      type: 'text',
+      position: { x: record.x, y: record.y },
+      zIndex: 2,
+      data: { record },
+    };
+  }
   if (record.nodeType === 'parent') {
     return {
       id: String(record.id),

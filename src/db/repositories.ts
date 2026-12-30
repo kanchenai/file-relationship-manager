@@ -27,6 +27,7 @@ interface NodeRow {
   id: number;
   projectId: number;
   nodeType: string;
+  isText: number;
   path: string;
   origin: string;
   parentId: number | null;
@@ -95,6 +96,7 @@ function mapNode(row: NodeRow): NodeRecord {
     id: Number(row.id),
     projectId: Number(row.projectId),
     nodeType: row.nodeType === 'parent' ? 'parent' : 'file',
+    isText: Boolean(row.isText),
     path: row.path,
     origin: row.origin === 'external' ? 'external' : 'project',
     parentId: row.parentId === null || row.parentId === undefined ? null : Number(row.parentId),
@@ -256,6 +258,7 @@ export async function deleteProject(db: SqlDb, id: number): Promise<void> {
 export interface NewNodeInput {
   projectId: number;
   nodeType?: NodeType;
+  isText?: boolean;
   path: string;
   origin: FileOrigin;
   parentId?: number | null;
@@ -273,7 +276,7 @@ export interface NewNodeInput {
 
 const NODE_COLUMNS = `id, project_id AS projectId, node_type AS nodeType, path, origin,
   parent_id AS parentId, parent_label AS parentLabel, name, extension, size, mtime, x, y, width, height,
-  description, missing, collapsed`;
+  description, is_text AS isText, missing, collapsed`;
 
 export async function getNode(db: SqlDb, id: number): Promise<NodeRecord | null> {
   const rows = await db.select<NodeRow[]>(
@@ -294,12 +297,13 @@ export async function listNodes(db: SqlDb, projectId: number): Promise<NodeRecor
 export async function insertNode(db: SqlDb, input: NewNodeInput): Promise<NodeRecord> {
   const result = await db.execute(
     `INSERT INTO nodes
-       (project_id, node_type, path, origin, parent_id, name, extension, size, mtime,
+       (project_id, node_type, is_text, path, origin, parent_id, name, extension, size, mtime,
         x, y, width, height, description, missing)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
     [
       input.projectId,
       input.nodeType ?? 'file',
+      input.isText ?? false,
       input.path,
       input.origin,
       input.parentId ?? null,

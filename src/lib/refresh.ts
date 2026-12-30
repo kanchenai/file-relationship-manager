@@ -26,7 +26,7 @@ export function computeRefreshPatches(
   const statMap = new Map(stats.map((stat) => [stat.path, stat]));
 
   return nodes
-    .filter((node) => node.nodeType === 'file')
+    .filter((node) => node.nodeType === 'file' && !node.isText)
     .map((node) => {
       if (node.origin === 'project' && scanEntries) {
         const scanned = scanFiles.get(node.path);

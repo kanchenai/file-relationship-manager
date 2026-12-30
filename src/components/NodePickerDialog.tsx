@@ -1,8 +1,12 @@
-import { Box, Search, X } from 'lucide-react';
+import { Box, FileText, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { FileFlowNode } from '../lib/flow';
-import { isTextNode } from '../lib/nodeKind';
+import {
+  isOrdinaryNode,
+  isTextContentNode,
+  nodeKindLabel,
+} from '../lib/nodeKind';
 import { FileKindIcon } from './FileKindIcon';
 
 interface NodePickerDialogProps {
@@ -62,7 +66,7 @@ export function NodePickerDialog({
             <div className="file-pick-empty">{emptyText}</div>
           ) : (
             filtered.map((node) => {
-              const textNode = isTextNode(node.data.record);
+              const record = node.data.record;
               return (
                 <button
                   key={node.id}
@@ -71,20 +75,16 @@ export function NodePickerDialog({
                   onClick={() => onPick(node.id)}
                 >
                   <span className="node-pick-icon">
-                    {textNode ? (
+                    {isTextContentNode(record) ? (
+                      <FileText size={15} />
+                    ) : isOrdinaryNode(record) ? (
                       <Box size={15} />
                     ) : (
-                      <FileKindIcon extension={node.data.record.extension} size={15} />
+                      <FileKindIcon extension={record.extension} size={15} />
                     )}
                   </span>
-                  <span className="node-pick-name">{node.data.record.name}</span>
-                  <span className="node-pick-type">
-                    {textNode
-                      ? '文字节点'
-                      : node.data.record.origin === 'external'
-                        ? '外部文件'
-                        : '文件'}
-                  </span>
+                  <span className="node-pick-name">{record.name}</span>
+                  <span className="node-pick-type">{nodeKindLabel(record)}</span>
                 </button>
               );
             })

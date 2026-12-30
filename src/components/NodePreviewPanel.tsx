@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
-import { Box, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Box, FileText, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useImageDataUrl } from '../hooks/useImageDataUrl';
 import { isImageExtension, isTextPreviewExtension } from '../lib/fileKind';
@@ -22,9 +22,9 @@ interface TextFilePreview {
 }
 
 /**
- * Right-side inspector for the selected node. File/image nodes preview their
- * content and text nodes show a compact summary; both expose the node's short
- * description and detailed note nodes.
+ * Right-side inspector for the selected node. Disk files preview their content,
+ * content text nodes show their title/content, and ordinary nodes show a
+ * compact summary; all expose detailed note nodes.
  */
 export function NodePreviewPanel({
   node,
@@ -35,9 +35,10 @@ export function NodePreviewPanel({
 }: NodePreviewPanelProps) {
   const board = useBoard();
   const record = node.data.record;
-  const isFile = record.nodeType === 'file';
-  const isImage = isFile && isImageExtension(record.extension);
-  const isText = isFile && isTextPreviewExtension(record.extension);
+  const isTextContent = record.isText;
+  const isDiskFile = record.nodeType === 'file' && !isTextContent;
+  const isImage = isDiskFile && isImageExtension(record.extension);
+  const isText = isDiskFile && isTextPreviewExtension(record.extension);
   const { src: imageSrc, error: imageError } = useImageDataUrl(
     record.path,
     1600,
@@ -90,28 +91,32 @@ export function NodePreviewPanel({
       ? null
       : nodes.find((candidate) => candidate.data.record.id === record.parentId)?.data.record ??
         null;
-  const meta = isFile
-    ? [
-        record.extension ? record.extension.toUpperCase() : '文件',
-        record.origin === 'external' ? '外部' : null,
-      ]
-        .filter(Boolean)
-        .join(' · ')
-    : '文字节点';
+  const meta = isTextContent
+    ? '文本节点'
+    : isDiskFile
+      ? [
+          record.extension ? record.extension.toUpperCase() : '文件',
+          record.origin === 'external' ? '外部' : null,
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : '普通节点';
 
   return (
     <aside className="node-preview-panel" aria-label="节点预览" data-node-id={node.id}>
       <section className="node-preview-content" aria-label="内容">
         <div className="node-preview-head">
           <span className="node-preview-kind">
-            {isFile ? (
+            {isTextContent ? (
+              <FileText size={17} />
+            ) : isDiskFile ? (
               <FileKindIcon extension={record.extension} size={17} />
             ) : (
               <Box size={17} />
             )}
           </span>
           <div className="node-preview-title-group">
-            <div className="node-preview-title" title={isFile ? record.path : record.name}>
+            <div className="node-preview-title" title={isDiskFile ? record.path : record.name}>
               {record.name}
             </div>
             <div className="node-preview-meta">{meta}</div>
@@ -127,7 +132,9 @@ export function NodePreviewPanel({
           </button>
         </div>
         <div className="node-preview-content-body">
-          {isFile ? (
+          {isTextContent ? (
+            <TextContentPreview node={node} />
+          ) : isDiskFile ? (
             <FilePreviewContent
               node={node}
               isImage={isImage}
@@ -139,7 +146,7 @@ export function NodePreviewPanel({
               textError={textError}
             />
           ) : (
-            <TextNodeSummary
+            <OrdinaryNodeSummary
               childCount={childCount}
               relationCount={relationCount}
               parentName={parent?.name ?? null}
@@ -149,13 +156,15 @@ export function NodePreviewPanel({
       </section>
 
       <section className="node-preview-details" aria-label="说明">
-        <div className="node-preview-block">
-          <div className="node-preview-block-head">
-            <h3>说明</h3>
-            <span className="node-preview-hint">双击编辑</span>
+        {!isTextContent && (
+          <div className="node-preview-block">
+            <div className="node-preview-block-head">
+              <h3>说明</h3>
+              <span className="node-preview-hint">双击编辑</span>
+            </div>
+            <PreviewShortDescription node={node} />
           </div>
-          <PreviewShortDescription node={node} />
-        </div>
+        )}
 
         <div className="node-preview-block">
           <div className="node-preview-block-head">
@@ -278,7 +287,7 @@ function FilePreviewContent({
   );
 }
 
-function TextNodeSummary({
+function OrdinaryNodeSummary({
   childCount,
   relationCount,
   parentName,
@@ -307,8 +316,21 @@ function TextNodeSummary({
       )}
       {childCount === 0 && relationCount === 0 && !parentName && (
         <p className="node-preview-summary-empty">
-          这是一个文字节点，可以在画布上与文件或其他文字节点建立连接。
+          这是一个普通节点，可以在画布上与文件、普通节点或文本节点建立连接。
         </p>
+      )}
+    </div>
+  );
+}
+
+function TextContentPreview({ node }: { node: FileFlowNode }) {
+  const content = node.data.record.description;
+  return (
+    <div className="node-preview-text-content">
+      {content || (
+        <span className="description-placeholder">
+          暂无内容。双击画布上的文本节点可编辑内容。
+        </span>
       )}
     </div>
   );

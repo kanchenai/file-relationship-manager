@@ -5,8 +5,8 @@ import { useBoard } from './BoardContext';
 
 /**
  * A detailed note node rendered as its own draggable canvas object. It is a
- * special node rather than a regular file/text node, and uses handles so it
- * can be linked to ordinary nodes and other detailed note nodes. Ownership is
+ * special node rather than a file or ordinary node, and uses handles so it can
+ * be linked to ordinary nodes and other detailed note nodes. Ownership is
  * shown by a generated solid edge to the owner node.
  */
 export function NoteNode({ data }: NodeProps<NoteFlowNode>) {

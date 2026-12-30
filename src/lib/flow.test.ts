@@ -19,6 +19,7 @@ function node(
   return {
     projectId: 1,
     path: `/proj/${partial.id}`,
+    isText: false,
     origin: 'project',
     parentId: null,
     parentLabel: '',
@@ -38,6 +39,13 @@ function node(
 }
 
 describe('hierarchy edges', () => {
+  it('renders a file-like text node with the dedicated text node type', () => {
+    const textNode = toFlowNode(
+      node({ id: 8, nodeType: 'file', isText: true }),
+    );
+    expect(textNode.type).toBe('text');
+  });
+
   it('carries the child ownership label and parses its stable id', () => {
     const parent = toFlowNode(node({ id: 1, nodeType: 'parent' }));
     const child = toFlowNode(

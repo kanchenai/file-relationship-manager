@@ -3,7 +3,7 @@ import type { NodeRecord } from './types';
 type HierarchyNode = Pick<NodeRecord, 'id' | 'parentId' | 'nodeType' | 'collapsed'>;
 
 export function canNodeBeParent(node: Pick<NodeRecord, 'nodeType'>): boolean {
-  return node.nodeType !== 'file';
+  return node.nodeType === 'parent';
 }
 
 export function buildChildrenMap(nodes: HierarchyNode[]): Map<number, number[]> {

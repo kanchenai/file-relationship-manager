@@ -196,6 +196,34 @@ describe('node repositories', () => {
     });
   });
 
+  it('stores file-like text nodes with their content', async () => {
+    const { db, project } = await setup();
+    const textNode = await insertNode(db, {
+      projectId: project.id,
+      nodeType: 'file',
+      isText: true,
+      path: '__parent__:text-node',
+      origin: 'project',
+      name: '标题',
+      extension: '',
+      size: null,
+      mtime: null,
+      description: '文本节点的实际内容',
+      x: 15,
+      y: 25,
+    });
+    expect(textNode).toMatchObject({
+      nodeType: 'file',
+      isText: true,
+      name: '标题',
+      description: '文本节点的实际内容',
+    });
+    expect((await listNodes(db, project.id))[0]).toMatchObject({
+      isText: true,
+      description: '文本节点的实际内容',
+    });
+  });
+
   it('stores collapsed state and promotes children when a parent is deleted', async () => {
     const { db, project } = await setup();
     const parent = await insertNode(db, {
@@ -301,7 +329,15 @@ describe('schema migrations', () => {
     }
     const after = db.prepare('PRAGMA table_info(nodes)').all() as Array<{ name: string }>;
     expect(after.map((column) => column.name)).toEqual(
-      expect.arrayContaining(['node_type', 'parent_id', 'width', 'height', 'collapsed', 'parent_label']),
+      expect.arrayContaining([
+        'node_type',
+        'parent_id',
+        'width',
+        'height',
+        'collapsed',
+        'parent_label',
+        'is_text',
+      ]),
     );
   });
 });

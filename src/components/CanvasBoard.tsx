@@ -28,10 +28,16 @@ import { useBoard } from './BoardContext';
 import { FileNode } from './FileNode';
 import { LinkEdge } from './LinkEdge';
 import { NoteNode } from './NoteNode';
-import { TextNode } from './TextNode';
+import { OrdinaryNode } from './OrdinaryNode';
+import { TextContentNode } from './TextContentNode';
 
-// "parent" is the persisted legacy type name for text nodes.
-const nodeTypes = { file: FileNode, parent: TextNode, note: NoteNode } satisfies NodeTypes;
+// "parent" is the persisted legacy type name for ordinary nodes.
+const nodeTypes = {
+  file: FileNode,
+  parent: OrdinaryNode,
+  text: TextContentNode,
+  note: NoteNode,
+} satisfies NodeTypes;
 const edgeTypes = { link: LinkEdge } satisfies EdgeTypes;
 
 /** Roughly half a node card, so a file dropped at the cursor lands centered. */

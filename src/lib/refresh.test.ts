@@ -6,6 +6,7 @@ function node(partial: Partial<NodeRecord> & Pick<NodeRecord, 'id' | 'path' | 'o
   return {
     projectId: 1,
     nodeType: 'file',
+    isText: false,
     parentId: null,
     parentLabel: '',
     name: partial.path.split('/').pop() ?? partial.path,
@@ -73,5 +74,15 @@ describe('computeRefreshPatches', () => {
     });
     const patches = computeRefreshPatches([container], [], []);
     expect(patches).toEqual([]);
+  });
+
+  it('skips content text nodes even though they are file-like', () => {
+    const textNode = node({
+      id: 10,
+      path: '__parent__:text',
+      origin: 'project',
+      isText: true,
+    });
+    expect(computeRefreshPatches([textNode], [], [])).toEqual([]);
   });
 });

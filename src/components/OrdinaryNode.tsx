@@ -7,13 +7,13 @@ import { nodeMatchesQuery } from '../lib/search';
 import { useBoard } from './BoardContext';
 
 /**
- * A text node is a non-file canvas node. Manually created nodes and nodes
+ * An ordinary node is a non-file canvas node. Manually created nodes and nodes
  * created from dropped folders share this component, style and generic icon.
- * Ownership makes a text node a child or parent of other nodes; ordinary
- * relationships remain independent dashed edges. The persisted node type
- * remains the legacy value "parent".
+ * Ownership makes it a child or parent of other nodes; ordinary relationships
+ * remain independent dashed edges. The persisted node type remains the legacy
+ * value "parent".
  */
-export function TextNode({ id, data, selected }: NodeProps<FileFlowNode>) {
+export function OrdinaryNode({ id, data, selected }: NodeProps<FileFlowNode>) {
   const board = useBoard();
   const record = data.record;
   const editingName = board.renamingNodeId === id;

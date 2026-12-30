@@ -8,6 +8,7 @@ function node(
   return {
     projectId: 1,
     nodeType: 'file',
+    isText: false,
     path: `/proj/${partial.id}`,
     origin: 'project',
     parentLabel: '',

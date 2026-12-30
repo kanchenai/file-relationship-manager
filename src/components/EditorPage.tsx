@@ -16,6 +16,7 @@ import {
   CircleAlert,
   ExternalLink,
   FileSearch,
+  FileText,
   FolderOpen,
   GitBranch,
   Link2,
@@ -95,6 +96,7 @@ import {
   FILE_NODE_HEIGHT_ESTIMATE,
   FILE_NODE_WIDTH,
   PARENT_NODE_HEIGHT_ESTIMATE,
+  TEXT_CONTENT_NODE_HEIGHT_ESTIMATE,
 } from '../lib/layout';
 import { SYNTHETIC_NODE_PATH_PREFIX } from '../lib/nodeKind';
 import { computeNotePositions, NOTE_HEIGHT_ESTIMATE } from '../lib/noteLayout';
@@ -130,6 +132,7 @@ import { NoteEditorDialog } from './NoteEditorDialog';
 import { NodePickerDialog } from './NodePickerDialog';
 import { NodePreviewPanel } from './NodePreviewPanel';
 import { RemoveNodesDialog, type RemoveNodesChoice } from './RemoveNodesDialog';
+import { TextNodeDialog } from './TextNodeDialog';
 import { useToast } from './Toast';
 
 /** Where a dropped file card's top-left lands relative to the cursor. */
@@ -151,6 +154,11 @@ interface AddDialogState {
   tab: AddFilesTab;
   /** Drop point in flow coordinates; added nodes land here. */
   anchor: XYPosition;
+}
+
+interface TextNodeDialogState {
+  anchor: XYPosition;
+  connection: ConnectionDraftState | null;
 }
 
 interface DragGhostState {
@@ -194,7 +202,11 @@ function snapRectForNode(
     (record.nodeType === 'file' ? record.width ?? FILE_NODE_WIDTH : FILE_NODE_WIDTH);
   const height =
     measured?.height ??
-    (record.nodeType === 'parent' ? PARENT_NODE_HEIGHT_ESTIMATE : FILE_NODE_HEIGHT_ESTIMATE);
+    (record.nodeType === 'parent'
+      ? PARENT_NODE_HEIGHT_ESTIMATE
+      : record.isText
+        ? TEXT_CONTENT_NODE_HEIGHT_ESTIMATE
+        : FILE_NODE_HEIGHT_ESTIMATE);
   return { x: node.position.x, y: node.position.y, width, height };
 }
 
@@ -285,6 +297,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const [deletePrompt, setDeletePrompt] = useState<DeletePromptState | null>(null);
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
   const [addDialog, setAddDialog] = useState<AddDialogState | null>(null);
+  const [textNodeDialog, setTextNodeDialog] = useState<TextNodeDialogState | null>(null);
   const [renamingProject, setRenamingProject] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [dragGhost, setDragGhost] = useState<DragGhostState | null>(null);
@@ -824,6 +837,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       .filter(
         (node) =>
           node.data.record.nodeType === 'file' &&
+          !node.data.record.isText &&
           (node.data.record.origin === 'external' || entries === null),
       )
       .map((node) => node.data.record.path);
@@ -964,6 +978,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   function updateDescription(nodeId: string, description: string) {
     const db = dbRef.current;
     if (!db) return;
+    const target = nodesRef.current.find((node) => node.id === nodeId);
     const next = nodesRef.current.map((node) =>
       node.id === nodeId
         ? { ...node, data: { record: { ...node.data.record, description } } }
@@ -972,7 +987,10 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     nodesRef.current = next;
     setNodes(next);
     void updateNodeDescription(db, Number(nodeId), description).catch((error: unknown) => {
-      toast.push(`保存说明失败：${String(error)}`, 'error');
+      toast.push(
+        `${target?.data.record.isText ? '保存内容' : '保存说明'}失败：${String(error)}`,
+        'error',
+      );
     });
     if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
   }
@@ -1036,7 +1054,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     }
     const records = current.map((item) => item.data.record);
     if (!canNodeBeParent(parent.data.record)) {
-      toast.push('文件和图片节点不能作为父节点', 'error');
+      toast.push('文件节点和文本节点不能作为父节点', 'error');
       return;
     }
     if (wouldCreateCycle(records, child.data.record.id, parentId)) {
@@ -1713,7 +1731,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         nodeType: 'parent',
         path: newNodePath(),
         origin: 'project',
-        name: '新建节点',
+        name: '新建普通节点',
         extension: '',
         size: null,
         mtime: null,
@@ -1726,7 +1744,54 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       setRenamingNodeId(String(record.id));
       void touchProject(db, currentProject.id, Date.now());
     } catch (error) {
-      toast.push(`新建节点失败：${String(error)}`, 'error');
+      toast.push(`新建普通节点失败：${String(error)}`, 'error');
+    }
+  }
+
+  function openTextNodeDialog(anchor: XYPosition, connection: ConnectionDraftState | null = null) {
+    setMenu(null);
+    setConnectionMenu(null);
+    setNodePicker(null);
+    setTextNodeDialog({ anchor, connection });
+  }
+
+  async function createTextNode(title: string, content: string) {
+    const dialog = textNodeDialog;
+    const db = dbRef.current;
+    const currentProject = projectRef.current;
+    if (!dialog) return;
+    if (!db || !currentProject) throw new Error('项目已关闭');
+    try {
+      const record = await insertNode(db, {
+        projectId: currentProject.id,
+        nodeType: 'file',
+        isText: true,
+        path: newNodePath(),
+        origin: 'project',
+        name: title,
+        extension: '',
+        size: null,
+        mtime: null,
+        description: content,
+        x: dialog.anchor.x - FILE_NODE_WIDTH / 2,
+        y: dialog.anchor.y - TEXT_CONTENT_NODE_HEIGHT_ESTIMATE / 2,
+      });
+      commitNodes([...nodesRef.current, toFlowNode(record)]);
+      setEditingNodeId(null);
+      setEditingEdgeId(null);
+      setRenamingNodeId(null);
+      if (dialog.connection) {
+        await addEdgeToCanvas(
+          dialog.connection.sourceId,
+          String(record.id),
+          dialog.connection.sourceHandleId,
+          null,
+        );
+      }
+      void touchProject(db, currentProject.id, Date.now());
+    } catch (error) {
+      toast.push(`新建文本节点失败：${String(error)}`, 'error');
+      throw error;
     }
   }
 
@@ -2202,7 +2267,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         nodeType: 'parent',
         path: newNodePath(),
         origin: 'project',
-        name: '新建节点',
+        name: '新建普通节点',
         extension: '',
         size: null,
         mtime: null,
@@ -2216,7 +2281,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       await addEdgeToCanvas(draft.sourceId, String(record.id), draft.sourceHandleId, null);
       void touchProject(db, currentProject.id, Date.now());
     } catch (error) {
-      toast.push(`新建节点失败：${String(error)}`, 'error');
+      toast.push(`新建普通节点失败：${String(error)}`, 'error');
     }
   }
 
@@ -2228,7 +2293,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     try {
       const result = await openDialog({
         multiple: false,
-        title: '选择文件并新建节点',
+        title: '选择文件并新建文件节点',
       });
       if (typeof result === 'string') selected = result;
     } catch (error) {
@@ -2440,6 +2505,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       childPickerParentId ||
       nodePicker ||
       addDialog ||
+      textNodeDialog ||
       lightbox ||
       connectionMenu ||
       menu ||
@@ -2529,7 +2595,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     const node = nodesRef.current.find((item) => item.id === nodeId);
     if (!node) return;
     const record = node.data.record;
-    if (record.nodeType === 'parent') return;
+    if (record.nodeType === 'parent' || record.isText) return;
     if (record.missing) {
       toast.push('文件缺失，无法预览', 'error');
       return;
@@ -2558,7 +2624,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
 
   async function openFile(nodeId: string) {
     const node = nodesRef.current.find((item) => item.id === nodeId);
-    if (!node || node.data.record.nodeType === 'parent') return;
+    if (!node || node.data.record.nodeType === 'parent' || node.data.record.isText) return;
     if (node.data.record.missing) {
       toast.push('文件缺失，无法打开', 'error');
       return;
@@ -2572,7 +2638,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
 
   async function revealFile(nodeId: string) {
     const node = nodesRef.current.find((item) => item.id === nodeId);
-    if (!node || node.data.record.nodeType === 'parent') return;
+    if (!node || node.data.record.nodeType === 'parent' || node.data.record.isText) return;
     try {
       await invoke('reveal_path', { path: node.data.record.path });
     } catch (error) {
@@ -2667,7 +2733,11 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     const width =
       record.nodeType === 'file' ? record.width ?? FILE_NODE_WIDTH : FILE_NODE_WIDTH;
     const height =
-      record.nodeType === 'parent' ? PARENT_NODE_HEIGHT_ESTIMATE : FILE_NODE_HEIGHT_ESTIMATE;
+      record.nodeType === 'parent'
+        ? PARENT_NODE_HEIGHT_ESTIMATE
+        : record.isText
+          ? TEXT_CONTENT_NODE_HEIGHT_ESTIMATE
+          : FILE_NODE_HEIGHT_ESTIMATE;
     void setCenter(node.position.x + width / 2, node.position.y + height / 2, {
       zoom: 1,
       duration: 300,
@@ -2755,9 +2825,9 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       const node = nodesRef.current.find((item) => item.id === current.nodeId);
       if (!node) return [];
       const record = node.data.record;
-      const isFile = record.nodeType === 'file';
+      const isDiskFile = record.nodeType === 'file' && !record.isText;
       const items: ContextMenuItem[] = [];
-      if (isFile) {
+      if (isDiskFile) {
         items.push(
           {
             label: '打开',
@@ -2778,7 +2848,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           onSelect: () => startRenamingNode(current.nodeId),
         },
         {
-          label: '编辑说明',
+          label: record.isText ? '编辑内容' : '编辑说明',
           icon: <Pencil size={15} />,
           onSelect: () => startEditingDescription(current.nodeId),
         },
@@ -2788,7 +2858,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           onSelect: () => openNoteEditor(current.nodeId),
         },
       );
-      if (!isFile) {
+      if (record.nodeType === 'parent') {
         items.push({
           label: '添加子节点…',
           icon: <Plus size={15} />,
@@ -2935,9 +3005,14 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     }
     return [
       {
-        label: '新建节点',
+        label: '新建普通节点',
         icon: <Box size={15} />,
         onSelect: () => void createManualNode(current.position),
+      },
+      {
+        label: '新建文本节点…',
+        icon: <FileText size={15} />,
+        onSelect: () => openTextNodeDialog(current.position),
       },
       {
         label: '添加项目文件…',
@@ -2960,9 +3035,14 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   function buildConnectionMenuItems(draft: ConnectionDraftState): ContextMenuItem[] {
     return [
       {
-        label: '新建节点',
+        label: '新建普通节点',
         icon: <Box size={15} />,
         onSelect: () => void createNodeFromConnection(draft),
+      },
+      {
+        label: '新建文本节点…',
+        icon: <FileText size={15} />,
+        onSelect: () => openTextNodeDialog(draft.flowPosition, draft),
       },
       {
         label: '新建文件节点…',
@@ -3120,7 +3200,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
 
           <div className="toolbar-spacer" />
 
-          <div className="search-box" title="按文件名或说明搜索，回车定位下一个">
+          <div className="search-box" title="按名称、说明或文本内容搜索，回车定位下一个">
             <Search size={15} />
             <input
               value={query}
@@ -3133,7 +3213,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
                   setQuery('');
                 }
               }}
-              placeholder="搜索文件名或说明…"
+              placeholder="搜索名称、说明或内容…"
             />
             {query && (
               <>
@@ -3152,10 +3232,19 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           <button
             className="ghost-btn"
             onClick={() => void createManualNode()}
-            title="新建一个节点（不需要关联文件）"
+            title="新建一个普通节点（不需要关联文件）"
           >
             <Box size={15} />
-            新建节点
+            新建普通节点
+          </button>
+
+          <button
+            className="ghost-btn"
+            onClick={() => openTextNodeDialog(viewportCenterFlow())}
+            title="新建一个包含标题和内容的文本节点"
+          >
+            <FileText size={15} />
+            新建文本节点
           </button>
 
           <button
@@ -3308,7 +3397,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           <NodePickerDialog
             nodes={parentPickerCandidates}
             title={`为「${parentPickerNode?.data.record.name ?? '节点'}」选择父节点`}
-            emptyText="没有可选的父节点，请先创建一个文字节点。"
+            emptyText="没有可选的父节点，请先创建一个普通节点。"
             onPick={(parentId) => {
               const childId = parentPickerNodeId;
               setParentPickerNodeId(null);
@@ -3361,6 +3450,13 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
             note={noteDialogNote}
             onSave={saveNote}
             onClose={() => setNoteDialog(null)}
+          />
+        )}
+
+        {textNodeDialog && (
+          <TextNodeDialog
+            onSave={createTextNode}
+            onClose={() => setTextNodeDialog(null)}
           />
         )}
 

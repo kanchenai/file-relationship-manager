@@ -732,6 +732,15 @@ body.is-dragging-file * {
   user-select: text;
 }
 
+.node-preview-text-content {
+  color: #c7d5ea;
+  font-size: 12.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .node-preview-truncated {
   margin-top: 12px;
   padding-top: 8px;
@@ -1123,6 +1132,38 @@ body.is-dragging-file * {
   padding: 4px 6px;
   font-size: 11px;
   line-height: 1.35;
+  resize: vertical;
+  display: block;
+}
+
+.text-content-node-content {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(34, 59, 94, 0.75);
+  color: #c1d2e7;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 170px;
+  overflow-y: auto;
+}
+
+.text-content-node-content.is-editing {
+  max-height: none;
+  overflow: visible;
+}
+
+.text-content-node-content textarea {
+  width: 100%;
+  box-sizing: border-box;
+  background: #081120;
+  color: var(--text);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  line-height: 1.45;
   resize: vertical;
   display: block;
 }
@@ -1584,6 +1625,20 @@ body.is-dragging-file * {
 
 .note-editor-modal {
   width: 560px;
+}
+
+.text-node-modal {
+  width: 560px;
+}
+
+.text-node-modal .text-node-content-input {
+  min-height: 190px;
+}
+
+.text-node-dialog-hint {
+  margin: -2px 0 0;
+  color: var(--muted);
+  font-size: 11px;
 }
 
 .note-editor-body {

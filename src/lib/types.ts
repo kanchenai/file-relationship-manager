@@ -26,6 +26,8 @@ export interface NodeRecord {
   id: number;
   projectId: number;
   nodeType: NodeType;
+  /** True for the content-bearing text node, which is file-like (a leaf). */
+  isText: boolean;
   path: string;
   origin: FileOrigin;
   parentId: number | null;
