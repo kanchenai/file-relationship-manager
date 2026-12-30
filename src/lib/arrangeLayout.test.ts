@@ -27,8 +27,9 @@ function item(
 function tree(
   arrangeItem: ArrangeLayoutItem,
   children: ArrangeLayoutTree[] = [],
+  side?: 'left' | 'right',
 ): ArrangeLayoutTree {
-  return { item: arrangeItem, children };
+  return { item: arrangeItem, children, ...(side ? { side } : {}) };
 }
 
 describe('arrangeLayout', () => {
@@ -40,7 +41,12 @@ describe('arrangeLayout', () => {
           tree(item('b', 0, 100, 60, 30)),
         ]),
       ],
-      { horizontalGap: 50, siblingGap: 20, rootGap: 40 },
+      {
+        direction: 'left-to-right',
+        levelGap: 50,
+        siblingGap: 20,
+        rootGap: 40,
+      },
     );
 
     expect(result.positions.get('root')).toEqual({ x: 0, y: 20 });
@@ -59,7 +65,8 @@ describe('arrangeLayout', () => {
     const result = layoutArrangeForest(
       [tree(item('root', 0, 0, 80, 20), previews)],
       {
-        horizontalGap: 30,
+        direction: 'left-to-right',
+        levelGap: 30,
         siblingGap: 20,
         previewColumnGap: 10,
         previewRowGap: 8,
@@ -86,7 +93,14 @@ describe('arrangeLayout', () => {
           ]),
         ]),
       ],
-      { horizontalGap: 30, siblingGap: 20, previewColumnGap: 10, previewRowGap: 8, rootGap: 40 },
+      {
+        direction: 'left-to-right',
+        levelGap: 30,
+        siblingGap: 20,
+        previewColumnGap: 10,
+        previewRowGap: 8,
+        rootGap: 40,
+      },
     );
 
     expect(result.positions.get('root')).toEqual({ x: 0, y: 45 });
@@ -101,7 +115,7 @@ describe('arrangeLayout', () => {
         tree(item('lower', 0, 100, 40, 20)),
         tree(item('upper', 0, 0, 40, 20)),
       ],
-      { rootGap: 30 },
+      { direction: 'left-to-right', rootGap: 30 },
     );
 
     expect(result.positions.get('upper')).toEqual({ x: 0, y: 0 });
@@ -119,7 +133,8 @@ describe('arrangeLayout', () => {
         ]),
       ],
       {
-        horizontalGap: 30,
+        direction: 'left-to-right',
+        levelGap: 30,
         siblingGap: 20,
         previewColumnGap: 10,
         previewRowGap: 8,
@@ -132,5 +147,140 @@ describe('arrangeLayout', () => {
     expect(result.positions.get('preview-a')).toEqual({ x: 80, y: 10 });
     expect(result.positions.get('preview-b')).toEqual({ x: 170, y: 0 });
     expect(result.positions.get('branch')).toEqual({ x: 80, y: 100 });
+  });
+
+  it('defaults to a top-to-bottom tree', () => {
+    const result = layoutArrangeForest(
+      [
+        tree(item('root', 0, 0, 100, 40), [
+          tree(item('a', 0, 10, 60, 30)),
+          tree(item('b', 0, 100, 60, 30)),
+        ]),
+      ],
+      { levelGap: 50, siblingGap: 20, rootGap: 40 },
+    );
+
+    expect(result.positions.get('root')).toEqual({ x: 20, y: 0 });
+    expect(result.positions.get('a')).toEqual({ x: 0, y: 90 });
+    expect(result.positions.get('b')).toEqual({ x: 80, y: 90 });
+    expect(result.bounds).toEqual({ x: 0, y: 0, width: 140, height: 120 });
+  });
+
+  it('places top-level roots next to each other with the default direction', () => {
+    const result = layoutArrangeForest(
+      [
+        tree(item('upper', 0, 0, 40, 20)),
+        tree(item('lower', 0, 100, 40, 20)),
+      ],
+      { rootGap: 30 },
+    );
+
+    expect(result.positions.get('upper')).toEqual({ x: 0, y: 0 });
+    expect(result.positions.get('lower')).toEqual({ x: 70, y: 0 });
+    expect(result.bounds).toEqual({ x: 0, y: 0, width: 110, height: 20 });
+  });
+
+  it('centres a top-to-bottom parent over packed preview children', () => {
+    const result = layoutArrangeForest(
+      [
+        tree(item('root', 0, 0, 80, 20), [
+          tree(item('a', 0, 0, 100, 40, true)),
+          tree(item('b', 0, 100, 100, 80, true)),
+        ]),
+      ],
+      {
+        levelGap: 30,
+        siblingGap: 20,
+        previewColumnGap: 10,
+        previewRowGap: 8,
+        maxPreviewColumns: 2,
+      },
+    );
+
+    expect(result.positions.get('root')).toEqual({ x: 65, y: 0 });
+    expect(result.positions.get('a')).toEqual({ x: 0, y: 70 });
+    expect(result.positions.get('b')).toEqual({ x: 110, y: 50 });
+    expect(result.bounds).toEqual({ x: 0, y: 0, width: 210, height: 130 });
+  });
+
+  it('orders top-to-bottom siblings by their current horizontal position', () => {
+    const result = layoutArrangeForest(
+      [
+        tree(item('root', 0, 0, 80, 20), [
+          tree(item('right', 100, 0, 50, 20)),
+          tree(item('left', 0, 100, 50, 20)),
+        ]),
+      ],
+      { levelGap: 30, siblingGap: 10, rootGap: 40 },
+    );
+
+    expect(result.positions.get('left')).toEqual({ x: 0, y: 50 });
+    expect(result.positions.get('right')).toEqual({ x: 60, y: 50 });
+  });
+
+  it('keeps left-connected children to the left and right-connected children to the right', () => {
+    const result = layoutArrangeForest(
+      [
+        tree(item('root', 0, 0, 80, 20), [
+          tree(item('left', 0, 0, 50, 20), [], 'left'),
+          tree(item('right', 200, 0, 60, 20), [], 'right'),
+        ]),
+      ],
+      { levelGap: 30, siblingGap: 10, rootGap: 40 },
+    );
+
+    expect(result.positions.get('root')).toEqual({ x: 60, y: 0 });
+    expect(result.positions.get('left')).toEqual({ x: 0, y: 50 });
+    expect(result.positions.get('right')).toEqual({ x: 150, y: 50 });
+    expect(result.bounds).toEqual({ x: 0, y: 0, width: 210, height: 70 });
+  });
+
+  it('places a parent left of right-connected children or right of left-connected children', () => {
+    const rightOnly = layoutArrangeForest(
+      [
+        tree(item('root', 0, 0, 80, 20), [
+          tree(item('right', 0, 0, 60, 20), [], 'right'),
+        ]),
+      ],
+      { levelGap: 30, siblingGap: 10, rootGap: 40 },
+    );
+    expect(rightOnly.positions.get('root')).toEqual({ x: 0, y: 0 });
+    expect(rightOnly.positions.get('right')).toEqual({ x: 90, y: 50 });
+
+    const leftOnly = layoutArrangeForest(
+      [
+        tree(item('root', 0, 0, 80, 20), [
+          tree(item('left', 0, 0, 50, 20), [], 'left'),
+        ]),
+      ],
+      { levelGap: 30, siblingGap: 10, rootGap: 40 },
+    );
+    expect(leftOnly.positions.get('root')).toEqual({ x: 60, y: 0 });
+    expect(leftOnly.positions.get('left')).toEqual({ x: 0, y: 50 });
+  });
+
+  it('packs preview children separately inside each parent-side group', () => {
+    const result = layoutArrangeForest(
+      [
+        tree(item('root', 0, 0, 80, 20), [
+          tree(item('left-a', 0, 0, 60, 40, true), [], 'left'),
+          tree(item('left-b', 100, 0, 60, 40, true), [], 'left'),
+          tree(item('right-a', 300, 0, 60, 40, true), [], 'right'),
+        ]),
+      ],
+      {
+        levelGap: 30,
+        siblingGap: 10,
+        previewColumnGap: 10,
+        previewRowGap: 8,
+        maxPreviewColumns: 2,
+      },
+    );
+
+    expect(result.positions.get('root')).toEqual({ x: 140, y: 0 });
+    expect(result.positions.get('left-a')).toEqual({ x: 0, y: 50 });
+    expect(result.positions.get('left-b')).toEqual({ x: 70, y: 50 });
+    expect(result.positions.get('right-a')).toEqual({ x: 230, y: 50 });
+    expect(result.bounds).toEqual({ x: 0, y: 0, width: 290, height: 90 });
   });
 });

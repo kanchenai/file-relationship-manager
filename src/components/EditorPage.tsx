@@ -91,6 +91,7 @@ import {
 import {
   layoutArrangeForest,
   type ArrangeLayoutItem,
+  type ArrangeLayoutSide,
   type ArrangeLayoutTree,
 } from '../lib/arrangeLayout';
 import { buildFolderTree, layoutFolderTree } from '../lib/folderLayout';
@@ -3157,6 +3158,11 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           ? undefined
           : nodeFlowById.get(record.parentId)?.data.record;
       if (parent && canNodeBeParent(parent)) {
+        const parentNode = nodeFlowById.get(parent.id);
+        if (parentNode) {
+          tree.side =
+            node.position.x >= parentNode.position.x ? 'right' : 'left';
+        }
         nodeTrees.get(parent.id)?.children.push(tree);
       } else {
         roots.push(tree);
@@ -3166,6 +3172,14 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       const tree = noteTrees.get(note.id);
       if (!tree) continue;
       if (note.nodeId !== null && nodeTrees.has(note.nodeId)) {
+        const ownerNode = nodeFlowById.get(note.nodeId);
+        const position = notePositions.get(note.id) ?? {
+          x: note.x ?? 0,
+          y: note.y ?? 0,
+        };
+        if (ownerNode) {
+          tree.side = position.x >= ownerNode.position.x ? 'right' : 'left';
+        }
         nodeTrees.get(note.nodeId)?.children.push(tree);
       } else {
         roots.push(tree);
@@ -3246,6 +3260,8 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     positions: Map<string, XYPosition>,
     movedIds: Set<string>,
     items: Map<string, ArrangeLayoutItem>,
+    rootNodeId: string,
+    sideConstraints: { id: string; side: ArrangeLayoutSide }[],
   ): { x: number; y: number } {
     const movedRects: SnapRect[] = [];
     for (const id of movedIds) {
@@ -3294,10 +3310,20 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     }
 
     let best: { x: number; y: number } | null = null;
+    const rootItem = items.get(rootNodeId);
     for (const candidate of candidates) {
       const rect = { ...group, x: group.x + candidate.x, y: group.y + candidate.y };
       if (obstacles.some((obstacle) => arrangeRectsOverlap(rect, obstacle))) {
         continue;
+      }
+      if (rootItem) {
+        const flipsParentSide = sideConstraints.some(({ id, side }) => {
+          const position = positions.get(id);
+          if (!position) return false;
+          const actualSide = position.x + candidate.x >= rootItem.x ? 'right' : 'left';
+          return actualSide !== side;
+        });
+        if (flipsParentSide) continue;
       }
       if (
         !best ||
@@ -3355,7 +3381,16 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     const movedIds = new Set(positions.keys());
     movedIds.delete(nodeId);
     if (movedIds.size === 0) return;
-    const offset = findArrangeOffset(positions, movedIds, network.items);
+    const sideConstraints = tree.children.flatMap((child) =>
+      child.side ? [{ id: child.item.id, side: child.side }] : [],
+    );
+    const offset = findArrangeOffset(
+      positions,
+      movedIds,
+      network.items,
+      nodeId,
+      sideConstraints,
+    );
     if (offset.x !== 0 || offset.y !== 0) {
       for (const id of movedIds) {
         const position = positions.get(id);

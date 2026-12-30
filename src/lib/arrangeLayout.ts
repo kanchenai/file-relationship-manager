@@ -1,14 +1,18 @@
 /**
  * Layout engine for the "整理" command.
  *
- * The hierarchy is arranged left-to-right: a node sits to the left of its
- * descendant block and is vertically centred on that block. Sibling subtrees
- * are stacked top-to-bottom. Rows of preview nodes (images, text content and
- * notes) are allowed to wrap into a compact local grid instead of forming one
- * very tall column.
+ * The default hierarchy is arranged top-to-bottom. A child with a recorded
+ * parent-side connection is kept on that side of its parent below it; left
+ * groups sit to the left and right groups sit to the right. Children without a
+ * side keep the legacy centered layout. Rows of preview nodes (images, text
+ * content and notes) are allowed to wrap into a compact local grid instead of
+ * forming one very wide row. The opposite direction is supported for callers
+ * that want a left-to-right tree.
  */
 
 export type ArrangeLayoutKind = 'ordinary' | 'file' | 'text' | 'note';
+export type ArrangeLayoutDirection = 'left-to-right' | 'top-to-bottom';
+export type ArrangeLayoutSide = 'left' | 'right';
 
 export interface ArrangeLayoutItem {
   id: string;
@@ -25,12 +29,15 @@ export interface ArrangeLayoutItem {
 export interface ArrangeLayoutTree {
   item: ArrangeLayoutItem;
   children: ArrangeLayoutTree[];
+  /** Current parent-side connection of this node. Omit for centered children. */
+  side?: ArrangeLayoutSide;
 }
 
 export interface ArrangeLayoutOptions {
-  /** Gap between a node and its descendant block. */
-  horizontalGap?: number;
-  /** Vertical gap between normal sibling subtrees. */
+  direction?: ArrangeLayoutDirection;
+  /** Gap between a node and its descendant block along the level axis. */
+  levelGap?: number;
+  /** Gap between normal sibling subtrees along the sibling axis. */
   siblingGap?: number;
   /** Vertical gap between root subtrees. */
   rootGap?: number;
@@ -47,7 +54,8 @@ export interface ArrangeLayoutResult {
 }
 
 export const DEFAULT_ARRANGE_LAYOUT_OPTIONS: Required<ArrangeLayoutOptions> = {
-  horizontalGap: 80,
+  direction: 'top-to-bottom',
+  levelGap: 80,
   siblingGap: 32,
   rootGap: 64,
   previewColumnGap: 20,
@@ -67,6 +75,18 @@ interface Section {
   blocks: SectionBlock[];
 }
 
+interface TopDownGroup {
+  sections: Section[];
+  width: number;
+  height: number;
+}
+
+interface TopDownLayout {
+  nodeX: number;
+  childrenY: number;
+  groups: { group: TopDownGroup; x: number }[];
+}
+
 interface MeasuredTree {
   tree: ArrangeLayoutTree;
   width: number;
@@ -74,9 +94,21 @@ interface MeasuredTree {
   childrenWidth: number;
   childrenHeight: number;
   sections: Section[];
+  topDown: TopDownLayout | null;
 }
 
-function compareTrees(a: ArrangeLayoutTree, b: ArrangeLayoutTree): number {
+function compareTrees(
+  a: ArrangeLayoutTree,
+  b: ArrangeLayoutTree,
+  direction: ArrangeLayoutDirection,
+): number {
+  if (direction === 'top-to-bottom') {
+    return (
+      a.item.x - b.item.x ||
+      a.item.y - b.item.y ||
+      a.item.id.localeCompare(b.item.id)
+    );
+  }
   return (
     a.item.y - b.item.y ||
     a.item.x - b.item.x ||
@@ -180,7 +212,17 @@ function buildSections(
 function stackSections(
   sections: Section[],
   gap: number,
+  direction: ArrangeLayoutDirection,
 ): { width: number; height: number } {
+  if (direction === 'top-to-bottom') {
+    return {
+      width: sections.reduce(
+        (sum, section, index) => sum + section.width + (index > 0 ? gap : 0),
+        0,
+      ),
+      height: sections.reduce((max, section) => Math.max(max, section.height), 0),
+    };
+  }
   return {
     width: sections.reduce((max, section) => Math.max(max, section.width), 0),
     height: sections.reduce(
@@ -190,24 +232,114 @@ function stackSections(
   };
 }
 
+function measureTopDownGroup(
+  measuredChildren: MeasuredTree[],
+  options: Required<ArrangeLayoutOptions>,
+): TopDownGroup | null {
+  if (measuredChildren.length === 0) return null;
+  const sections = buildSections(measuredChildren, options);
+  const stacked = stackSections(
+    sections,
+    options.siblingGap,
+    'top-to-bottom',
+  );
+  return { sections, ...stacked };
+}
+
 function measureTree(
   tree: ArrangeLayoutTree,
   options: Required<ArrangeLayoutOptions>,
 ): MeasuredTree {
   const measuredChildren = [...tree.children]
-    .sort(compareTrees)
+    .sort((a, b) => compareTrees(a, b, options.direction))
     .map((child) => measureTree(child, options));
+
+  if (options.direction === 'top-to-bottom') {
+    const groups: Record<'left' | 'center' | 'right', MeasuredTree[]> = {
+      left: [],
+      center: [],
+      right: [],
+    };
+    for (const child of measuredChildren) {
+      groups[child.tree.side ?? 'center'].push(child);
+    }
+    const left = measureTopDownGroup(groups.left, options);
+    const center = measureTopDownGroup(groups.center, options);
+    const right = measureTopDownGroup(groups.right, options);
+    const width = tree.item.width;
+    const height = tree.item.height;
+    const gap = options.siblingGap;
+    const centerX = center ? (width - center.width) / 2 : null;
+    const leftEnd = left
+      ? Math.min(-gap, centerX === null ? -gap : centerX - gap)
+      : null;
+    const leftX = left && leftEnd !== null ? leftEnd - left.width : null;
+    const rightX = right
+      ? Math.max(
+          width + gap,
+          center && centerX !== null
+            ? centerX + center.width + gap
+            : width + gap,
+        )
+      : null;
+
+    let minX = 0;
+    let maxX = width;
+    if (leftX !== null && left) {
+      minX = Math.min(minX, leftX);
+      maxX = Math.max(maxX, leftX + left.width);
+    }
+    if (centerX !== null && center) {
+      minX = Math.min(minX, centerX);
+      maxX = Math.max(maxX, centerX + center.width);
+    }
+    if (rightX !== null && right) {
+      minX = Math.min(minX, rightX);
+      maxX = Math.max(maxX, rightX + right.width);
+    }
+    const maxGroupHeight = Math.max(
+      left?.height ?? 0,
+      center?.height ?? 0,
+      right?.height ?? 0,
+    );
+    const hasGroups = left !== null || center !== null || right !== null;
+    const topDownGroups: { group: TopDownGroup; x: number }[] = [];
+    if (left && leftX !== null) topDownGroups.push({ group: left, x: leftX - minX });
+    if (center && centerX !== null) {
+      topDownGroups.push({ group: center, x: centerX - minX });
+    }
+    if (right && rightX !== null) {
+      topDownGroups.push({ group: right, x: rightX - minX });
+    }
+
+    return {
+      tree,
+      width: maxX - minX,
+      height:
+        height + (hasGroups ? options.levelGap + maxGroupHeight : 0),
+      childrenWidth: 0,
+      childrenHeight: maxGroupHeight,
+      sections: [],
+      topDown: {
+        nodeX: -minX,
+        childrenY: height + options.levelGap,
+        groups: topDownGroups,
+      },
+    };
+  }
+
   const sections = buildSections(measuredChildren, options);
-  const stacked = stackSections(sections, options.siblingGap);
+  const stacked = stackSections(sections, options.siblingGap, 'left-to-right');
   return {
     tree,
     width:
       tree.item.width +
-      (sections.length > 0 ? options.horizontalGap + stacked.width : 0),
+      (sections.length > 0 ? options.levelGap + stacked.width : 0),
     height: Math.max(tree.item.height, stacked.height),
     childrenWidth: stacked.width,
     childrenHeight: stacked.height,
     sections,
+    topDown: null,
   };
 }
 
@@ -227,6 +359,36 @@ function placeMeasured(
   options: Required<ArrangeLayoutOptions>,
 ) {
   const { item } = measured.tree;
+  if (options.direction === 'top-to-bottom') {
+    const layout = measured.topDown;
+    if (!layout) return;
+    const nodeX = originX + layout.nodeX;
+    const nodeY = originY;
+    positions.set(item.id, { x: nodeX, y: nodeY });
+    bounds.left = Math.min(bounds.left, nodeX);
+    bounds.top = Math.min(bounds.top, nodeY);
+    bounds.right = Math.max(bounds.right, nodeX + item.width);
+    bounds.bottom = Math.max(bounds.bottom, nodeY + item.height);
+    for (const { group, x } of layout.groups) {
+      const groupY = originY + layout.childrenY;
+      let cursorX = originX + x;
+      for (const section of group.sections) {
+        for (const block of section.blocks) {
+          placeMeasured(
+            block.measured,
+            cursorX + block.x,
+            groupY + block.y,
+            positions,
+            bounds,
+            options,
+          );
+        }
+        cursorX += section.width + options.siblingGap;
+      }
+    }
+    return;
+  }
+
   const nodeX = originX;
   const nodeY = originY + (measured.height - item.height) / 2;
   positions.set(item.id, { x: nodeX, y: nodeY });
@@ -236,10 +398,10 @@ function placeMeasured(
   bounds.bottom = Math.max(bounds.bottom, nodeY + item.height);
 
   if (measured.sections.length === 0) return;
-  const childrenX = nodeX + item.width + options.horizontalGap;
-  const childrenTop =
+  const childrenX = nodeX + item.width + options.levelGap;
+  const childrenY =
     originY + (measured.height - measured.childrenHeight) / 2;
-  let cursorY = childrenTop;
+  let cursorY = childrenY;
   for (const section of measured.sections) {
     for (const block of section.blocks) {
       placeMeasured(
@@ -261,7 +423,7 @@ export function layoutArrangeForest(
 ): ArrangeLayoutResult {
   const options = { ...DEFAULT_ARRANGE_LAYOUT_OPTIONS, ...overrides };
   const measuredRoots = [...roots]
-    .sort(compareTrees)
+    .sort((a, b) => compareTrees(a, b, options.direction))
     .map((root) => measureTree(root, options));
   const sections = buildSections(measuredRoots, options);
   const positions = new Map<string, { x: number; y: number }>();
@@ -272,19 +434,36 @@ export function layoutArrangeForest(
     bottom: Number.NEGATIVE_INFINITY,
   };
 
-  let cursorY = 0;
-  for (const section of sections) {
-    for (const block of section.blocks) {
-      placeMeasured(
-        block.measured,
-        block.x,
-        cursorY + block.y,
-        positions,
-        bounds,
-        options,
-      );
+  if (options.direction === 'top-to-bottom') {
+    let cursorX = 0;
+    for (const section of sections) {
+      for (const block of section.blocks) {
+        placeMeasured(
+          block.measured,
+          cursorX + block.x,
+          block.y,
+          positions,
+          bounds,
+          options,
+        );
+      }
+      cursorX += section.width + options.rootGap;
     }
-    cursorY += section.height + options.rootGap;
+  } else {
+    let cursorY = 0;
+    for (const section of sections) {
+      for (const block of section.blocks) {
+        placeMeasured(
+          block.measured,
+          block.x,
+          cursorY + block.y,
+          positions,
+          bounds,
+          options,
+        );
+      }
+      cursorY += section.height + options.rootGap;
+    }
   }
 
   if (positions.size === 0) {
