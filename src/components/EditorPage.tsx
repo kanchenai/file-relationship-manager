@@ -3588,41 +3588,20 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     if (current.kind === 'note') {
       const note = notesRef.current.find((item) => item.id === current.noteId);
       if (!note) return [];
-      const items: ContextMenuItem[] = [
+      return [
         {
-          label: '编辑说明节点',
+          label: '编辑',
           icon: <Pencil size={15} />,
           onSelect: () =>
             openNoteEditor(note.nodeId === null ? null : String(note.nodeId), note.id),
         },
+        {
+          label: '移除',
+          icon: <Trash2 size={15} />,
+          danger: true,
+          onSelect: () => removeNote(note.id),
+        },
       ];
-      if (note.nodeId === null) {
-        items.push({
-          label: '归属到节点…',
-          icon: <GitBranch size={15} />,
-          onSelect: () => openNoteOwnerPicker(note.id),
-        });
-      } else {
-        items.push(
-          {
-            label: '更改所属节点…',
-            icon: <GitBranch size={15} />,
-            onSelect: () => openNoteOwnerPicker(note.id),
-          },
-          {
-            label: '解除所属',
-            icon: <Unlink size={15} />,
-            onSelect: () => void detachNoteOwner(note.id),
-          },
-        );
-      }
-      items.push({
-        label: '删除说明节点',
-        icon: <Trash2 size={15} />,
-        danger: true,
-        onSelect: () => removeNote(note.id),
-      });
-      return items;
     }
     if (current.kind === 'node') {
       const node = nodesRef.current.find((item) => item.id === current.nodeId);
