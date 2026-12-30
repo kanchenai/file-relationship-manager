@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeDropPosition } from './dragDropPosition';
+import { normalizeDropPosition, pageContentTopInset } from './dragDropPosition';
 
 describe('normalizeDropPosition', () => {
   it('keeps logical coordinates on macOS and Linux', () => {
@@ -20,5 +20,18 @@ describe('normalizeDropPosition', () => {
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
       ),
     ).toEqual({ x: 420, y: 260 });
+  });
+
+  it('removes the macOS page inset under the title bar', () => {
+    expect(pageContentTopInset(768, 1600, 2)).toBe(32);
+    expect(pageContentTopInset(768, 1536, 2)).toBe(0);
+    expect(
+      normalizeDropPosition(
+        { x: 420, y: 260 },
+        2,
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X)',
+        32,
+      ),
+    ).toEqual({ x: 420, y: 228 });
   });
 });

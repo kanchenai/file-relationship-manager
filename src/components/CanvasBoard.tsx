@@ -21,9 +21,10 @@ import {
   type XYPosition,
 } from '@xyflow/react';
 import { getCurrentWebview } from '@tauri-apps/api/webview';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { useEffect, useMemo, useRef } from 'react';
 import { parseNoteNodeId, type CanvasFlowNode, type LinkFlowEdge } from '../lib/flow';
-import { normalizeDropPosition } from '../lib/dragDropPosition';
+import { normalizeDropPosition, pageContentTopInset } from '../lib/dragDropPosition';
 import type { SnapGuides } from '../lib/snapping';
 import { useBoard } from './BoardContext';
 import { FileNode } from './FileNode';
@@ -93,12 +94,31 @@ export function CanvasBoard({
     let cancelled = false;
 
     getCurrentWebview()
-      .onDragDropEvent((event) => {
+      .onDragDropEvent(async (event) => {
         if (event.payload.type !== 'drop') return;
+        let pageTopInset = 0;
+        if (/Mac/i.test(navigator.userAgent)) {
+          try {
+            const windowHandle = getCurrentWindow();
+            const [nativeSize, scaleFactor] = await Promise.all([
+              windowHandle.innerSize(),
+              windowHandle.scaleFactor(),
+            ]);
+            pageTopInset = pageContentTopInset(
+              window.innerHeight,
+              nativeSize.height,
+              scaleFactor,
+            );
+          } catch {
+            // Browser-only previews do not expose native window metrics.
+          }
+        }
+        if (cancelled) return;
         const clientPosition = normalizeDropPosition(
           event.payload.position,
           window.devicePixelRatio || 1,
           navigator.userAgent,
+          pageTopInset,
         );
         const flowPosition = screenToFlowRef.current(clientPosition);
         addPathsRef.current(event.payload.paths, flowPosition);
