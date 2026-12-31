@@ -1652,30 +1652,29 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     }
   }
 
-  async function moveNodeVersion(versionId: number, direction: -1 | 1) {
+  async function reorderNodeVersions(nodeId: number, orderedIds: number[]) {
     const db = dbRef.current;
-    const version = versionsRef.current.find((item) => item.id === versionId);
-    if (!db || !version) return;
-    const versions = versionsForNode(versionsRef.current, version.nodeId);
-    const index = versions.findIndex((item) => item.id === versionId);
-    const targetIndex = index + direction;
-    if (index < 0 || targetIndex < 0 || targetIndex >= versions.length) return;
-    const reordered = [...versions];
-    [reordered[index], reordered[targetIndex]] = [reordered[targetIndex], reordered[index]];
+    if (!db) return;
+    const versions = versionsForNode(versionsRef.current, nodeId);
+    const currentIds = versions.map((item) => item.id);
+    if (
+      orderedIds.length !== versions.length ||
+      new Set(orderedIds).size !== versions.length ||
+      orderedIds.some((id) => !currentIds.includes(id)) ||
+      orderedIds.every((id, index) => id === currentIds[index])
+    ) {
+      return;
+    }
     const sortOrderById = new Map(
-      reordered.map((item, order) => [item.id, order] as const),
+      orderedIds.map((id, order) => [id, order] as const),
     );
     const nextVersions = versionsRef.current.map((item) =>
-      sortOrderById.has(item.id)
+      item.nodeId === nodeId && sortOrderById.has(item.id)
         ? { ...item, sortOrder: sortOrderById.get(item.id) ?? item.sortOrder }
         : item,
     );
     try {
-      await updateNodeVersionOrders(
-        db,
-        version.nodeId,
-        reordered.map((item) => item.id),
-      );
+      await updateNodeVersionOrders(db, nodeId, orderedIds);
       commitVersions(nextVersions);
       syncNodesToLatestVersions(nextVersions);
       if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
@@ -4672,8 +4671,8 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
             onClose={() => setVersionManagerNodeId(null)}
             onAddVersion={() => openVersionDialog(versionManagerNode.id)}
             onPreviewVersion={(versionId) => void previewNodeVersion(versionId)}
-            onMoveVersion={(versionId, direction) =>
-              void moveNodeVersion(versionId, direction)
+            onReorderVersions={(orderedIds) =>
+              void reorderNodeVersions(versionManagerNode.data.record.id, orderedIds)
             }
             onRemoveVersion={(versionId) => void removeNodeVersion(versionId)}
             onUpdateVersionDate={(versionId, date) =>

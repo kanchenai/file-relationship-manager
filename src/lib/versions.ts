@@ -43,3 +43,24 @@ export function isValidVersionDate(value: string): boolean {
     date.getUTCDate() === day
   );
 }
+
+/**
+ * Move a dragged version across a target version. Dropping below the original
+ * position inserts after the target; dropping above inserts before it.
+ */
+export function reorderVersionIdsForDrop(
+  versions: NodeVersionRecord[],
+  draggedId: number,
+  targetId: number,
+): number[] {
+  const ids = sortNodeVersions(versions).map((version) => version.id);
+  const from = ids.indexOf(draggedId);
+  const to = ids.indexOf(targetId);
+  if (from < 0 || to < 0 || from === to) return ids;
+
+  const next = [...ids];
+  next.splice(from, 1);
+  const targetIndex = next.indexOf(targetId);
+  next.splice(from < to ? targetIndex + 1 : targetIndex, 0, draggedId);
+  return next;
+}

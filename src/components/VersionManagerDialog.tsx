@@ -1,15 +1,8 @@
-import {
-  ChevronDown,
-  ChevronUp,
-  Eye,
-  Plus,
-  Trash2,
-  X,
-} from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Eye, GripVertical, Plus, Trash2, X } from 'lucide-react';
+import { useEffect, useState, type DragEvent as ReactDragEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { NodeVersionRecord } from '../lib/types';
-import { isValidVersionDate } from '../lib/versions';
+import { reorderVersionIdsForDrop } from '../lib/versions';
 
 interface VersionManagerDialogProps {
   nodeName: string;
@@ -17,51 +10,9 @@ interface VersionManagerDialogProps {
   onClose(): void;
   onAddVersion(): void;
   onPreviewVersion(versionId: number): void;
-  onMoveVersion(versionId: number, direction: -1 | 1): void;
+  onReorderVersions(orderedIds: number[]): void;
   onRemoveVersion(versionId: number): void;
   onUpdateVersionDate(versionId: number, date: string): void;
-}
-
-function VersionDateInput({
-  value,
-  name,
-  onCommit,
-}: {
-  value: string | null;
-  name: string;
-  onCommit(date: string): void;
-}) {
-  const [draft, setDraft] = useState(value ?? '');
-
-  useEffect(() => {
-    setDraft(value ?? '');
-  }, [value]);
-
-  return (
-    <input
-      type="text"
-      className="node-version-date"
-      value={draft}
-      maxLength={10}
-      inputMode="numeric"
-      placeholder="YYYY-MM-DD"
-      aria-label={`${name} 的版本日期`}
-      title="可选日期，格式 YYYY-MM-DD，不参与版本排序"
-      onChange={(event) => {
-        const next = event.target.value;
-        setDraft(next);
-        if (next.trim() === '' || isValidVersionDate(next.trim())) onCommit(next.trim());
-      }}
-      onBlur={() => {
-        if (draft.trim() !== '' && !isValidVersionDate(draft.trim())) {
-          setDraft(value ?? '');
-        }
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter') event.currentTarget.blur();
-      }}
-    />
-  );
 }
 
 export function VersionManagerDialog({
@@ -70,10 +21,15 @@ export function VersionManagerDialog({
   onClose,
   onAddVersion,
   onPreviewVersion,
-  onMoveVersion,
+  onReorderVersions,
   onRemoveVersion,
   onUpdateVersionDate,
 }: VersionManagerDialogProps) {
+  const [draggingId, setDraggingId] = useState<number | null>(null);
+  const [dropTarget, setDropTarget] = useState<{ id: number; after: boolean } | null>(
+    null,
+  );
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
@@ -90,6 +46,58 @@ export function VersionManagerDialog({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onClose]);
+
+  const clearDrag = () => {
+    setDraggingId(null);
+    setDropTarget(null);
+  };
+
+  const handleDragStart = (
+    event: ReactDragEvent<HTMLLIElement>,
+    version: NodeVersionRecord,
+  ) => {
+    const target = event.target as HTMLElement;
+    if (target.closest('input, button')) {
+      event.preventDefault();
+      return;
+    }
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData('text/plain', String(version.id));
+    setDraggingId(version.id);
+    setDropTarget(null);
+  };
+
+  const handleDragOver = (
+    event: ReactDragEvent<HTMLLIElement>,
+    version: NodeVersionRecord,
+  ) => {
+    if (draggingId === null || draggingId === version.id) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    const from = versions.findIndex((item) => item.id === draggingId);
+    const to = versions.findIndex((item) => item.id === version.id);
+    if (from < 0 || to < 0) return;
+    setDropTarget({ id: version.id, after: from < to });
+  };
+
+  const handleDrop = (
+    event: ReactDragEvent<HTMLLIElement>,
+    version: NodeVersionRecord,
+  ) => {
+    event.preventDefault();
+    const draggedId =
+      Number(event.dataTransfer.getData('text/plain')) || draggingId;
+    if (draggedId === null) {
+      clearDrag();
+      return;
+    }
+    const orderedIds = reorderVersionIdsForDrop(versions, draggedId, version.id);
+    const currentIds = versions.map((item) => item.id);
+    if (orderedIds.join(',') !== currentIds.join(',')) {
+      onReorderVersions(orderedIds);
+    }
+    clearDrag();
+  };
 
   return createPortal(
     <div className="modal-backdrop" onMouseDown={onClose}>
@@ -118,7 +126,7 @@ export function VersionManagerDialog({
         <div className="version-modal-body">
           <div className="version-modal-toolbar">
             <span className="version-modal-hint">
-              最后一项为当前版本；日期不参与排序
+              拖动版本项调整顺序；最后一项为当前版本；日期不参与排序
             </span>
             <button type="button" className="primary-btn" onClick={onAddVersion}>
               <Plus size={13} />
@@ -131,56 +139,60 @@ export function VersionManagerDialog({
             <ol className="node-version-list">
               {versions.map((version, index) => {
                 const isLatest = index === versions.length - 1;
+                const dropClass =
+                  dropTarget?.id === version.id
+                    ? dropTarget.after
+                      ? 'is-drop-after'
+                      : 'is-drop-before'
+                    : '';
                 return (
                   <li
                     key={version.id}
-                    className={`node-version-row ${isLatest ? 'is-latest' : ''}`}
+                    className={`node-version-row version-manager-row ${
+                      isLatest ? 'is-latest' : ''
+                    } ${draggingId === version.id ? 'is-dragging' : ''} ${dropClass}`}
+                    draggable
+                    onDragStart={(event) => handleDragStart(event, version)}
+                    onDragOver={(event) => handleDragOver(event, version)}
+                    onDrop={(event) => handleDrop(event, version)}
+                    onDragEnd={clearDrag}
                   >
-                    <div className="node-version-main">
+                    <span
+                      className="node-version-drag-handle"
+                      title="拖动调整版本顺序"
+                      aria-hidden="true"
+                    >
+                      <GripVertical size={14} />
+                    </span>
+                    <div className="version-manager-name">
                       <span className="node-version-name" title={version.path}>
                         {version.name}
                       </span>
-                      <VersionDateInput
-                        value={version.versionDate}
-                        name={version.name}
-                        onCommit={(date) => onUpdateVersionDate(version.id, date)}
-                      />
                       {isLatest && <span className="node-version-latest">最新</span>}
                       {version.missing && (
                         <span className="node-version-missing">缺失</span>
                       )}
                     </div>
-                    <div className="node-version-actions">
+                    <input
+                      type="date"
+                      className="node-version-date"
+                      value={version.versionDate ?? ''}
+                      aria-label={`${version.name} 的版本日期`}
+                      title="可选日期，不参与版本排序"
+                      onChange={(event) =>
+                        onUpdateVersionDate(version.id, event.target.value)
+                      }
+                    />
+                    <div className="version-manager-actions">
                       <button
                         type="button"
-                        className="icon-btn tiny"
-                        disabled={index === 0}
-                        onClick={() => onMoveVersion(version.id, -1)}
-                        title="上移版本"
-                        aria-label={`上移版本 ${version.name}`}
-                      >
-                        <ChevronUp size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn tiny"
-                        disabled={index === versions.length - 1}
-                        onClick={() => onMoveVersion(version.id, 1)}
-                        title="下移版本"
-                        aria-label={`下移版本 ${version.name}`}
-                      >
-                        <ChevronDown size={13} />
-                      </button>
-                      <button
-                        type="button"
-                        className="node-version-view"
+                        className="node-version-view is-icon-only"
                         disabled={version.missing}
                         onClick={() => onPreviewVersion(version.id)}
                         title={version.missing ? '版本文件缺失' : '查看实际文件'}
                         aria-label={`查看版本 ${version.name}`}
                       >
-                        <Eye size={13} />
-                        查看
+                        <Eye size={14} />
                       </button>
                       <button
                         type="button"
@@ -192,7 +204,7 @@ export function VersionManagerDialog({
                         }
                         aria-label={`移除版本 ${version.name}`}
                       >
-                        <Trash2 size={13} />
+                        <Trash2 size={14} />
                       </button>
                     </div>
                   </li>
