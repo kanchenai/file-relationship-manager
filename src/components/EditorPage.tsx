@@ -170,6 +170,7 @@ import { NodePreviewPanel } from './NodePreviewPanel';
 import { RemoveNodesDialog, type RemoveNodesChoice } from './RemoveNodesDialog';
 import { TextNodeDialog } from './TextNodeDialog';
 import { useToast } from './Toast';
+import { VersionManagerDialog } from './VersionManagerDialog';
 
 const LARGE_EXPANSION_THRESHOLD = 150;
 const EMPTY_FILE_CARD_HEIGHT_ESTIMATE = 39;
@@ -354,6 +355,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const [deletePrompt, setDeletePrompt] = useState<DeletePromptState | null>(null);
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
   const [addDialog, setAddDialog] = useState<AddDialogState | null>(null);
+  const [versionManagerNodeId, setVersionManagerNodeId] = useState<number | null>(null);
   const [textNodeDialog, setTextNodeDialog] = useState<TextNodeDialogState | null>(null);
   const [renamingProject, setRenamingProject] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
@@ -547,6 +549,11 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         !knownPaths.has(file.path),
     );
   }, [addDialog?.versionNodeId, nodeById, projectFiles, versions]);
+
+  const versionManagerNode =
+    versionManagerNodeId === null
+      ? null
+      : nodeById.get(versionManagerNodeId) ?? null;
 
   useEffect(() => {
     setSelectedNoteIds((previous) => {
@@ -3297,6 +3304,9 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     ) {
       setAddDialog(null);
     }
+    if (versionManagerNodeId !== null && deleteIds.has(versionManagerNodeId)) {
+      setVersionManagerNodeId(null);
+    }
 
     for (const id of deleteIds) {
       try {
@@ -3369,6 +3379,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       parentPickerNodeId ||
       childPickerParentId ||
       addDialog ||
+      versionManagerNodeId !== null ||
       textNodeDialog ||
       lightbox ||
       connectionMenu ||
@@ -3896,6 +3907,12 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       connection: null,
       versionNodeId: Number(nodeId),
     });
+  }
+
+  function openVersionManager(nodeId: string) {
+    setMenu(null);
+    setConnectionMenu(null);
+    setVersionManagerNodeId(Number(nodeId));
   }
 
   function goToNextMatch() {
@@ -4519,14 +4536,8 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
               noteEdges={noteEdges}
               notes={selectedPreviewNotes}
               versions={selectedPreviewVersions}
-              onAddVersion={() => openVersionDialog(selectedPreviewNode.id)}
-              onPreviewVersion={(versionId) => void previewNodeVersion(versionId)}
-              onMoveVersion={(versionId, direction) =>
-                void moveNodeVersion(versionId, direction)
-              }
-              onRemoveVersion={(versionId) => void removeNodeVersion(versionId)}
-              onUpdateVersionDate={(versionId, date) =>
-                void changeNodeVersionDate(versionId, date)
+              onOpenVersionManager={() =>
+                openVersionManager(selectedPreviewNode.id)
               }
             />
           )}
@@ -4651,6 +4662,23 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
                 void addPaths(paths, addDialog.anchor, false, addDialog.connection);
               }
             }}
+          />
+        )}
+
+        {versionManagerNode && (
+          <VersionManagerDialog
+            nodeName={versionManagerNode.data.record.name}
+            versions={versionsForNode(versions, versionManagerNode.data.record.id)}
+            onClose={() => setVersionManagerNodeId(null)}
+            onAddVersion={() => openVersionDialog(versionManagerNode.id)}
+            onPreviewVersion={(versionId) => void previewNodeVersion(versionId)}
+            onMoveVersion={(versionId, direction) =>
+              void moveNodeVersion(versionId, direction)
+            }
+            onRemoveVersion={(versionId) => void removeNodeVersion(versionId)}
+            onUpdateVersionDate={(versionId, date) =>
+              void changeNodeVersionDate(versionId, date)
+            }
           />
         )}
 

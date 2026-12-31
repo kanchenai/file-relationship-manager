@@ -1,10 +1,8 @@
 import { invoke } from '@tauri-apps/api/core';
 import {
   Box,
-  ChevronDown,
-  ChevronUp,
-  Eye,
   FileText,
+  Layers,
   Pencil,
   Plus,
   Trash2,
@@ -15,7 +13,6 @@ import { useImageDataUrl } from '../hooks/useImageDataUrl';
 import { isImageExtension, isTextPreviewExtension } from '../lib/fileKind';
 import type { FileFlowNode, LinkFlowEdge } from '../lib/flow';
 import type { NoteEdgeRecord, NoteRecord, NodeVersionRecord } from '../lib/types';
-import { isValidVersionDate } from '../lib/versions';
 import { useBoard } from './BoardContext';
 import { FileKindIcon } from './FileKindIcon';
 
@@ -26,58 +23,12 @@ interface NodePreviewPanelProps {
   noteEdges: NoteEdgeRecord[];
   notes: NoteRecord[];
   versions: NodeVersionRecord[];
-  onAddVersion(): void;
-  onPreviewVersion(versionId: number): void;
-  onMoveVersion(versionId: number, direction: -1 | 1): void;
-  onRemoveVersion(versionId: number): void;
-  onUpdateVersionDate(versionId: number, date: string): void;
+  onOpenVersionManager(): void;
 }
 
 interface TextFilePreview {
   content: string;
   truncated: boolean;
-}
-
-function VersionDateInput({
-  value,
-  name,
-  onCommit,
-}: {
-  value: string | null;
-  name: string;
-  onCommit(date: string): void;
-}) {
-  const [draft, setDraft] = useState(value ?? '');
-
-  useEffect(() => {
-    setDraft(value ?? '');
-  }, [value]);
-
-  return (
-    <input
-      type="text"
-      className="node-version-date"
-      value={draft}
-      maxLength={10}
-      inputMode="numeric"
-      placeholder="YYYY-MM-DD"
-      aria-label={`${name} 的版本日期`}
-      title="可选日期，格式 YYYY-MM-DD，不参与版本排序"
-      onChange={(event) => {
-        const next = event.target.value;
-        setDraft(next);
-        if (next.trim() === '' || isValidVersionDate(next.trim())) onCommit(next.trim());
-      }}
-      onBlur={() => {
-        if (draft.trim() !== '' && !isValidVersionDate(draft.trim())) {
-          setDraft(value ?? '');
-        }
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter') event.currentTarget.blur();
-      }}
-    />
-  );
 }
 
 /**
@@ -92,11 +43,7 @@ export function NodePreviewPanel({
   noteEdges,
   notes,
   versions,
-  onAddVersion,
-  onPreviewVersion,
-  onMoveVersion,
-  onRemoveVersion,
-  onUpdateVersionDate,
+  onOpenVersionManager,
 }: NodePreviewPanelProps) {
   const board = useBoard();
   const record = node.data.record;
@@ -196,6 +143,23 @@ export function NodePreviewPanel({
             <X size={16} />
           </button>
         </div>
+        {isDiskFile && (
+          <div className="node-preview-version-bar">
+            <button
+              type="button"
+              className="node-preview-version-manage"
+              onClick={onOpenVersionManager}
+              aria-haspopup="dialog"
+              title="管理版本文件"
+            >
+              <Layers size={13} />
+              版本管理
+            </button>
+            <span className="node-preview-version-count">
+              {versions.length} 个版本文件
+            </span>
+          </div>
+        )}
         <div className="node-preview-content-body">
           <NodeRelationshipSummary
             childCount={childCount}
@@ -220,100 +184,6 @@ export function NodePreviewPanel({
       </section>
 
       <section className="node-preview-details" aria-label="说明">
-        {isDiskFile && (
-          <div className="node-preview-block node-preview-versions">
-            <div className="node-preview-block-head">
-              <h3>版本{versions.length > 1 ? ` (${versions.length})` : ''}</h3>
-              <button
-                type="button"
-                className="node-preview-add-note"
-                onClick={onAddVersion}
-              >
-                <Plus size={13} />
-                添加版本
-              </button>
-            </div>
-            {versions.length === 0 ? (
-              <div className="node-preview-version-empty">
-                暂无文件版本，点击「添加版本」关联文件。
-              </div>
-            ) : (
-              <ol className="node-version-list">
-                {versions.map((version, index) => {
-                  const isLatest = index === versions.length - 1;
-                  return (
-                    <li
-                      key={version.id}
-                      className={`node-version-row ${isLatest ? 'is-latest' : ''}`}
-                    >
-                      <div className="node-version-main">
-                        <span className="node-version-name" title={version.path}>
-                          {version.name}
-                        </span>
-                        <VersionDateInput
-                          value={version.versionDate}
-                          name={version.name}
-                          onCommit={(date) => onUpdateVersionDate(version.id, date)}
-                        />
-                        {isLatest && <span className="node-version-latest">最新</span>}
-                        {version.missing && (
-                          <span className="node-version-missing">缺失</span>
-                        )}
-                      </div>
-                      <div className="node-version-actions">
-                        <button
-                          type="button"
-                          className="icon-btn tiny"
-                          disabled={index === 0}
-                          onClick={() => onMoveVersion(version.id, -1)}
-                          title="上移版本"
-                          aria-label={`上移版本 ${version.name}`}
-                        >
-                          <ChevronUp size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          className="icon-btn tiny"
-                          disabled={index === versions.length - 1}
-                          onClick={() => onMoveVersion(version.id, 1)}
-                          title="下移版本"
-                          aria-label={`下移版本 ${version.name}`}
-                        >
-                          <ChevronDown size={13} />
-                        </button>
-                        <button
-                          type="button"
-                          className="node-version-view"
-                          disabled={version.missing}
-                          onClick={() => onPreviewVersion(version.id)}
-                          title={version.missing ? '版本文件缺失' : '查看实际文件'}
-                          aria-label={`查看版本 ${version.name}`}
-                        >
-                          <Eye size={13} />
-                          查看
-                        </button>
-                        <button
-                          type="button"
-                          className="icon-btn tiny danger"
-                          disabled={versions.length <= 1}
-                          onClick={() => onRemoveVersion(version.id)}
-                          title={
-                            versions.length <= 1
-                              ? '至少保留一个版本'
-                              : '移除版本'
-                          }
-                          aria-label={`移除版本 ${version.name}`}
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ol>
-            )}
-          </div>
-        )}
         <div className="node-preview-block">
           <div className="node-preview-block-head">
             <h3>说明</h3>
