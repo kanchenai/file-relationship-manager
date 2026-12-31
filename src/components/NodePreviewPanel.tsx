@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core';
+import { Button } from '@blueprintjs/core';
 import {
   Box,
   FileText,
@@ -145,16 +146,17 @@ export function NodePreviewPanel({
         </div>
         {isDiskFile && (
           <div className="node-preview-version-bar">
-            <button
-              type="button"
+            <Button
+              variant="outlined"
+              size="small"
               className="node-preview-version-manage"
+              icon={<Layers size={13} />}
               onClick={onOpenVersionManager}
               aria-haspopup="dialog"
               title="管理版本文件"
             >
-              <Layers size={13} />
               版本管理
-            </button>
+            </Button>
             <span className="node-preview-version-count">
               {versions.length} 个版本文件
             </span>

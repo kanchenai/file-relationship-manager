@@ -1,11 +1,13 @@
-import { Eye, GripVertical, Plus, Trash2, X } from 'lucide-react';
+import { Button, Dialog, Icon, Tag } from '@blueprintjs/core';
+import { DateInput } from '@blueprintjs/datetime';
+import { zhCN } from 'date-fns/locale';
+import { Eye, GripVertical, Plus, Trash2 } from 'lucide-react';
 import {
   useEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
-import { createPortal } from 'react-dom';
 import type { NodeVersionRecord } from '../lib/types';
 import { reorderVersionIdsForDrop } from '../lib/versions';
 
@@ -18,6 +20,46 @@ interface VersionManagerDialogProps {
   onReorderVersions(orderedIds: number[]): void;
   onRemoveVersion(versionId: number): void;
   onUpdateVersionDate(versionId: number, date: string): void;
+}
+
+function VersionDateField({
+  version,
+  onCommit,
+}: {
+  version: NodeVersionRecord;
+  onCommit(date: string): void;
+}) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  return (
+    <DateInput
+      className="version-date-field"
+      value={version.versionDate}
+      locale={zhCN}
+      dateFnsFormat="yyyy-MM-dd"
+      placeholder="YYYY-MM-DD"
+      closeOnSelection
+      rightElement={
+        <Button
+          variant="minimal"
+          size="small"
+          icon={<Icon icon="calendar" size={12} />}
+          onClick={() => inputRef.current?.focus()}
+          aria-label={`选择 ${version.name} 的版本日期`}
+          title="选择日期"
+        />
+      }
+      popoverProps={{
+        placement: 'bottom',
+        portalClassName: 'version-date-popover',
+      }}
+      inputProps={{
+        inputRef,
+        'aria-label': `${version.name} 的版本日期`,
+        title: '可选日期，不参与版本排序',
+      }}
+      onChange={(newDate) => onCommit(newDate ?? '')}
+    />
+  );
 }
 
 export function VersionManagerDialog({
@@ -39,11 +81,13 @@ export function VersionManagerDialog({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      // A file picker or image lightbox opened from the version manager is a
-      // nested overlay; Escape should close only that overlay first.
+      // A file picker, calendar popover, or image lightbox opened from the
+      // version dialog is a nested overlay; Escape should close only that
+      // overlay first.
       if (
         document.querySelector('.lightbox') ||
-        document.querySelectorAll('.modal-backdrop').length > 1
+        document.querySelector('.modal-backdrop') ||
+        document.querySelector('.bp6-popover')
       ) {
         return;
       }
@@ -103,7 +147,7 @@ export function VersionManagerDialog({
   ) => {
     if (event.button !== 0) return;
     const target = event.target instanceof Element ? event.target : null;
-    if (!target || target.closest('input, button')) return;
+    if (!target || target.closest('input, button, .version-date-field')) return;
     const row = target.closest<HTMLElement>('[data-version-id]');
     if (!row || !event.currentTarget.contains(row)) return;
     const id = Number(row.dataset.versionId);
@@ -157,130 +201,117 @@ export function VersionManagerDialog({
     clearDrag();
   };
 
-  return createPortal(
-    <div className="modal-backdrop" onMouseDown={onClose}>
-      <div
-        className="modal version-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="version-manager-title"
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <div className="modal-header">
-          <div>
-            <h2 id="version-manager-title">版本管理</h2>
-            <div className="version-modal-subtitle">{nodeName}</div>
-          </div>
-          <button
-            type="button"
-            className="icon-btn"
-            onClick={onClose}
-            title="关闭"
-            aria-label="关闭版本管理"
+  return (
+    <Dialog
+      isOpen
+      onClose={onClose}
+      className="version-dialog"
+      portalClassName="version-dialog-portal"
+      canEscapeKeyClose={false}
+      enforceFocus={false}
+      title={
+        <div className="version-dialog-heading">
+          <div>版本管理</div>
+          <div className="version-dialog-subtitle">{nodeName}</div>
+        </div>
+      }
+    >
+      <div className="version-dialog-body">
+        <div className="version-dialog-toolbar">
+          <span className="version-dialog-hint">
+            拖动版本项调整顺序；最后一项为当前版本；日期不参与排序
+          </span>
+          <Button
+            intent="primary"
+            icon={<Plus size={14} />}
+            onClick={onAddVersion}
           >
-            <X size={18} />
-          </button>
+            添加版本
+          </Button>
         </div>
-        <div className="version-modal-body">
-          <div className="version-modal-toolbar">
-            <span className="version-modal-hint">
-              拖动版本项调整顺序；最后一项为当前版本；日期不参与排序
-            </span>
-            <button type="button" className="primary-btn" onClick={onAddVersion}>
-              <Plus size={13} />
-              添加版本
-            </button>
-          </div>
-          {versions.length === 0 ? (
-            <div className="node-preview-version-empty">暂无可管理的版本。</div>
-          ) : (
-            <ol
-              className="node-version-list"
-              onPointerDown={handleListPointerDown}
-              onPointerMove={handleListPointerMove}
-              onPointerUp={(event) => finishPointerDrag(event, true)}
-              onPointerCancel={(event) => finishPointerDrag(event, false)}
-              onLostPointerCapture={clearDrag}
-            >
-              {versions.map((version, index) => {
-                const isLatest = index === versions.length - 1;
-                const dropClass =
-                  dropTarget?.id === version.id
-                    ? dropTarget.after
-                      ? 'is-drop-after'
-                      : 'is-drop-before'
-                    : '';
-                return (
-                  <li
-                    key={version.id}
-                    className={`node-version-row version-manager-row ${
-                      isLatest ? 'is-latest' : ''
-                    } ${draggingId === version.id ? 'is-dragging' : ''} ${dropClass}`}
-                    data-version-id={version.id}
+        {versions.length === 0 ? (
+          <div className="node-preview-version-empty">暂无可管理的版本。</div>
+        ) : (
+          <ol
+            className="node-version-list"
+            onPointerDown={handleListPointerDown}
+            onPointerMove={handleListPointerMove}
+            onPointerUp={(event) => finishPointerDrag(event, true)}
+            onPointerCancel={(event) => finishPointerDrag(event, false)}
+            onLostPointerCapture={clearDrag}
+          >
+            {versions.map((version, index) => {
+              const isLatest = index === versions.length - 1;
+              const dropClass =
+                dropTarget?.id === version.id
+                  ? dropTarget.after
+                    ? 'is-drop-after'
+                    : 'is-drop-before'
+                  : '';
+              return (
+                <li
+                  key={version.id}
+                  className={`node-version-row version-manager-row ${
+                    isLatest ? 'is-latest' : ''
+                  } ${draggingId === version.id ? 'is-dragging' : ''} ${dropClass}`}
+                  data-version-id={version.id}
+                >
+                  <span
+                    className="node-version-drag-handle"
+                    title="拖动调整版本顺序"
+                    aria-hidden="true"
                   >
-                    <span
-                      className="node-version-drag-handle"
-                      title="拖动调整版本顺序"
-                      aria-hidden="true"
-                    >
-                      <GripVertical size={14} />
+                    <GripVertical size={14} />
+                  </span>
+                  <div className="version-manager-name">
+                    <span className="node-version-name" title={version.path}>
+                      {version.name}
                     </span>
-                    <div className="version-manager-name">
-                      <span className="node-version-name" title={version.path}>
-                        {version.name}
-                      </span>
-                      {isLatest && <span className="node-version-latest">最新</span>}
-                      {version.missing && (
-                        <span className="node-version-missing">缺失</span>
-                      )}
-                    </div>
-                    <input
-                      type="date"
-                      className="node-version-date"
-                      value={version.versionDate ?? ''}
-                      aria-label={`${version.name} 的版本日期`}
-                      title="可选日期，不参与版本排序"
-                      onChange={(event) =>
-                        onUpdateVersionDate(version.id, event.target.value)
-                      }
+                    {isLatest && (
+                      <Tag minimal intent="primary" className="version-latest-tag">
+                        最新
+                      </Tag>
+                    )}
+                    {version.missing && (
+                      <Tag minimal intent="danger" className="version-missing-tag">
+                        缺失
+                      </Tag>
+                    )}
+                  </div>
+                  <VersionDateField
+                    version={version}
+                    onCommit={(date) => onUpdateVersionDate(version.id, date)}
+                  />
+                  <div className="version-manager-actions">
+                    <Button
+                      variant="minimal"
+                      size="small"
+                      icon={<Eye size={14} />}
+                      disabled={version.missing}
+                      onClick={() => onPreviewVersion(version.id)}
+                      title={version.missing ? '版本文件缺失' : '查看实际文件'}
+                      aria-label={`查看版本 ${version.name}`}
                     />
-                    <div className="version-manager-actions">
-                      <button
-                        type="button"
-                        className="node-version-view is-icon-only"
-                        disabled={version.missing}
-                        onClick={() => onPreviewVersion(version.id)}
-                        title={version.missing ? '版本文件缺失' : '查看实际文件'}
-                        aria-label={`查看版本 ${version.name}`}
-                      >
-                        <Eye size={14} />
-                      </button>
-                      <button
-                        type="button"
-                        className="icon-btn tiny danger"
-                        disabled={versions.length <= 1}
-                        onClick={() => onRemoveVersion(version.id)}
-                        title={
-                          versions.length <= 1 ? '至少保留一个版本' : '移除版本'
-                        }
-                        aria-label={`移除版本 ${version.name}`}
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
-          )}
-        </div>
-        <div className="modal-footer">
-          <button type="button" className="ghost-btn" onClick={onClose}>
-            关闭
-          </button>
-        </div>
+                    <Button
+                      variant="minimal"
+                      size="small"
+                      intent="danger"
+                      icon={<Trash2 size={14} />}
+                      disabled={versions.length <= 1}
+                      onClick={() => onRemoveVersion(version.id)}
+                      title={versions.length <= 1 ? '至少保留一个版本' : '移除版本'}
+                      aria-label={`移除版本 ${version.name}`}
+                    />
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
+        )}
       </div>
-    </div>,
-    document.body,
+      <div className="version-dialog-footer">
+        <Button onClick={onClose}>关闭</Button>
+      </div>
+    </Dialog>
   );
 }
