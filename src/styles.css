@@ -432,7 +432,8 @@ textarea {
 }
 
 .file-tree-panel.is-collapsed {
-  width: 40px;
+  width: 0;
+  border-right: 0;
 }
 
 .panel-header {
@@ -454,10 +455,10 @@ textarea {
 .tree-panel-toggle {
   position: absolute;
   top: 50%;
-  right: -24px;
+  right: -20px;
   z-index: 5;
-  width: 24px;
-  height: 36px;
+  width: 20px;
+  height: 48px;
   padding: 0;
   transform: translateY(-50%);
   border: 1px solid #263c5c;
