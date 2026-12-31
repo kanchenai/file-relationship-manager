@@ -127,7 +127,7 @@ export function FileTreePanel({
       type="button"
       className="tree-panel-toggle"
       onClick={() => setCollapsed((value) => !value)}
-      title={collapsed ? '展开文件目录' : '收起文件目录'}
+      data-tooltip={collapsed ? '展开文件目录' : '收起文件目录'}
       aria-label={collapsed ? '展开文件目录' : '收起文件目录'}
       aria-expanded={!collapsed}
     >

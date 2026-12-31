@@ -454,7 +454,7 @@ textarea {
 
 .tree-panel-toggle {
   position: absolute;
-  top: 50%;
+  top: 33.333%;
   right: -20px;
   z-index: 5;
   width: 20px;
@@ -464,7 +464,8 @@ textarea {
   border: 1px solid #263c5c;
   border-left: 0;
   border-radius: 0 7px 7px 0;
-  background: rgba(12, 24, 43, 0.92);
+  background: rgba(10, 18, 33, 0.3);
+  backdrop-filter: blur(2px);
   color: var(--muted);
   display: inline-flex;
   align-items: center;
@@ -476,7 +477,33 @@ textarea {
 .tree-panel-toggle:hover {
   color: var(--text);
   border-color: #3a6a9a;
-  background: rgba(56, 189, 248, 0.08);
+  background: rgba(56, 189, 248, 0.3);
+}
+
+.tree-panel-toggle::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  top: 50%;
+  left: calc(100% + 8px);
+  z-index: 10;
+  padding: 5px 8px;
+  border: 1px solid #263c5c;
+  border-radius: 6px;
+  background: rgba(10, 18, 33, 0.86);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.2;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-4px, -50%);
+  transition: opacity 0.12s ease, transform 0.12s ease;
+}
+
+.tree-panel-toggle:hover::after,
+.tree-panel-toggle:focus-visible::after {
+  opacity: 1;
+  transform: translate(0, -50%);
 }
 
 .tree-panel-toggle:focus-visible {
