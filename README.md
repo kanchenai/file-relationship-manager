@@ -1,5 +1,7 @@
 # 项目画板 · File Relationship Manager
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 把项目文件夹里的文件放到一张蓝图画布上，用连线与说明记录它们之间的关系。基于 Tauri 2 + React + TypeScript，Windows 与 macOS 桌面应用。
 
 ## 功能（v1）
@@ -63,3 +65,7 @@ cd src-tauri && cargo test
 ## 后续版本候选（暂未实现）
 
 - 导入/导出：根据画板上的归属关系，以项目名创建根文件夹，将普通节点生成为文件夹、对应文件复制到文件夹中，并导出画布配置供另一台电脑导入还原。详见 `docs/roadmap.md`。
+
+## 开源协议
+
+本项目采用 [MIT](LICENSE) 协议开源。
