@@ -79,6 +79,7 @@ import {
 import type { SqlDb } from '../db/types';
 import { edgePairKey } from '../lib/edges';
 import type { GitStatus } from '../lib/git';
+import type { FileSearchHit } from '../lib/fileSearch';
 import { buildFileTree, filterTree } from '../lib/fileTree';
 import {
   fileKindFromExtension,
@@ -173,6 +174,7 @@ import { BoardContext, type BoardActions } from './BoardContext';
 import { CanvasBoard } from './CanvasBoard';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { FileTreePanel } from './FileTreePanel';
+import { FileContentSearchDialog } from './FileContentSearchDialog';
 import { Lightbox } from './Lightbox';
 import { NoteEditorDialog } from './NoteEditorDialog';
 import { NodePickerDialog } from './NodePickerDialog';
@@ -345,6 +347,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   >(() => new Map());
   const [scanEntries, setScanEntries] = useState<ScanEntry[]>([]);
   const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
+  const [fileSearchOpen, setFileSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [treeCollapsed, setTreeCollapsed] = useState(false);
@@ -3480,6 +3483,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       addDialog ||
       versionManagerNodeId !== null ||
       textNodeDialog ||
+      fileSearchOpen ||
       lightbox ||
       connectionMenu ||
       menu ||
@@ -4116,6 +4120,83 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     });
   }
 
+  async function expandCollapsedAncestors(nodeId: number) {
+    const db = dbRef.current;
+    const records = nodesRef.current.map((item) => item.data.record);
+    const collapsedAncestors = getAncestorIds(records, nodeId).filter(
+      (ancestorId) => records.find((item) => item.id === ancestorId)?.collapsed,
+    );
+    if (collapsedAncestors.length === 0) return;
+    const collapsedSet = new Set(collapsedAncestors);
+    const next = nodesRef.current.map((item) =>
+      collapsedSet.has(item.data.record.id)
+        ? { ...item, data: { record: { ...item.data.record, collapsed: false } } }
+        : item,
+    );
+    commitNodes(next);
+    if (!db) return;
+    for (const ancestorId of collapsedAncestors) {
+      try {
+        await updateNodeCollapsed(db, ancestorId, false);
+      } catch (error) {
+        toast.push(`展开节点失败：${String(error)}`, 'error');
+      }
+    }
+    if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
+  }
+
+  function selectOnlyNode(nodeId: string) {
+    setMenu(null);
+    setConnectionMenu(null);
+    setEditingNodeId(null);
+    setEditingContentNodeId(null);
+    setEditingEdgeId(null);
+    setRenamingNodeId(null);
+    setSelectedNoteIds(new Set());
+    setSelectedHierarchyEdgeIds(new Set());
+    setSelectedNoteOwnerEdgeIds(new Set());
+    setSelectedNoteRelationEdgeIds(new Set());
+    const next = nodesRef.current.map((node) => ({
+      ...node,
+      selected: node.id === nodeId,
+    }));
+    commitNodes(next);
+  }
+
+  async function revealFileSearchHit(hit: FileSearchHit) {
+    let node = nodesRef.current.find((item) => item.data.record.path === hit.path);
+    if (!node) {
+      const version = versionsRef.current.find((item) => item.path === hit.path);
+      if (version) {
+        node = nodesRef.current.find((item) => item.data.record.id === version.nodeId);
+      }
+    }
+    if (!node) {
+      await addPaths([hit.path], viewportCenterFlow(), false);
+      node = nodesRef.current.find((item) => item.data.record.path === hit.path);
+    }
+    if (!node) {
+      toast.push('无法在画布上定位这个文件', 'error');
+      return;
+    }
+    await expandCollapsedAncestors(node.data.record.id);
+    selectOnlyNode(node.id);
+    const record = node.data.record;
+    const width =
+      record.nodeType === 'file' ? record.width ?? FILE_NODE_WIDTH : FILE_NODE_WIDTH;
+    const height =
+      record.nodeType === 'parent'
+        ? PARENT_NODE_HEIGHT_ESTIMATE
+        : record.isText
+          ? TEXT_CONTENT_NODE_HEIGHT_ESTIMATE
+          : FILE_NODE_HEIGHT_ESTIMATE;
+    void setCenter(node.position.x + width / 2, node.position.y + height / 2, {
+      zoom: 1,
+      duration: 300,
+    });
+    toast.push(`已定位 ${basename(hit.path)}:${hit.line}`);
+  }
+
   function startRename() {
     renameCancelledRef.current = false;
     setNameDraft(projectRef.current?.name ?? '');
@@ -4634,6 +4715,15 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
 
           <button
             className="ghost-btn"
+            onClick={() => setFileSearchOpen(true)}
+            title="搜索项目文件内容 (⌘/Ctrl+Shift+F)"
+          >
+            <FileSearch size={15} />
+            内容搜索
+          </button>
+
+          <button
+            className="ghost-btn"
             onClick={() => void refresh(false)}
             disabled={refreshing}
             title="重新扫描项目文件夹"
@@ -4912,6 +5002,14 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
             comparedText={versionDiff.comparedText}
             truncated={versionDiff.truncated}
             onClose={() => setVersionDiff(null)}
+          />
+        )}
+
+        {fileSearchOpen && (
+          <FileContentSearchDialog
+            root={project.rootPath}
+            onPick={(hit) => void revealFileSearchHit(hit)}
+            onClose={() => setFileSearchOpen(false)}
           />
         )}
 

@@ -1985,6 +1985,142 @@ body.is-dragging-file * {
   user-select: text;
 }
 
+.file-search-modal {
+  width: min(760px, calc(100vw - 48px));
+  max-height: 86vh;
+}
+
+.file-search-modal .modal-header h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.file-search-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 16px 8px;
+  padding: 7px 10px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--muted);
+}
+
+.file-search-bar:focus-within {
+  border-color: var(--accent);
+}
+
+.file-search-bar input {
+  flex: 1;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.file-search-hint {
+  padding: 0 16px 10px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.file-search-results {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 0 12px 12px;
+}
+
+.file-search-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 36px 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.file-search-state.is-error {
+  color: #fb7185;
+}
+
+.file-search-count {
+  padding: 4px 4px 8px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.file-search-hit {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  margin-bottom: 6px;
+  padding: 8px 10px;
+  border: 1px solid rgba(38, 60, 92, 0.55);
+  border-radius: 8px;
+  background: rgba(8, 17, 32, 0.25);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.file-search-hit:hover {
+  border-color: #3a6a9a;
+  background: rgba(56, 189, 248, 0.08);
+}
+
+.file-search-hit-head {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+  width: 100%;
+  font-size: 12px;
+}
+
+.file-search-hit-name {
+  flex-shrink: 0;
+  color: #cbe8ff;
+  font-weight: 600;
+}
+
+.file-search-hit-line {
+  flex-shrink: 0;
+  color: #7dd3fc;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+}
+
+.file-search-hit-path {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-search-hit-text {
+  display: block;
+  overflow: hidden;
+  color: #9fb4d0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.file-search-hit-text mark {
+  border-radius: 2px;
+  background: rgba(251, 191, 36, 0.35);
+  color: #fff7d6;
+}
+
 .version-dialog-toolbar {
   display: flex;
   align-items: center;

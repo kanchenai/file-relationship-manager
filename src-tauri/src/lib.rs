@@ -420,6 +420,90 @@ fn git_status(root: String) -> Result<Option<GitStatus>, String> {
     Ok(Some(parsed))
 }
 
+const SEARCHABLE_EXTENSIONS: [&str; 44] = [
+    "txt", "text", "md", "markdown", "log", "ts", "tsx", "js", "jsx", "mjs",
+    "cjs", "json", "jsonc", "css", "scss", "less", "html", "htm", "xml",
+    "yaml", "yml", "toml", "rs", "go", "py", "java", "kt", "swift", "c", "h",
+    "cpp", "hpp", "cs", "rb", "php", "sh", "ps1", "sql", "vue", "svelte",
+    "csv", "env", "ini", "conf",
+];
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileSearchHit {
+    path: String,
+    relative_path: String,
+    name: String,
+    line: usize,
+    text: String,
+}
+
+/// Search UTF-8 project files for a case-insensitive line substring.
+#[tauri::command]
+fn search_file_contents(
+    root: String,
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<FileSearchHit>, String> {
+    let root_path = Path::new(&root);
+    if !root_path.is_dir() {
+        return Err(format!("项目文件夹不存在或无法访问：{root}"));
+    }
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let max_hits = limit.unwrap_or(100).clamp(1, 500);
+    let mut entries = Vec::new();
+    walk(root_path, &mut entries).map_err(|e| e.to_string())?;
+    let mut hits = Vec::new();
+    for entry in entries {
+        if entry.is_dir || hits.len() >= max_hits {
+            continue;
+        }
+        let path = Path::new(&entry.path);
+        let extension = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if !SEARCHABLE_EXTENSIONS.contains(&extension.as_str()) {
+            continue;
+        }
+        let metadata = match fs::metadata(path) {
+            Ok(value) if value.len() <= 1_000_000 => value,
+            _ => continue,
+        };
+        let _ = metadata;
+        let content = match fs::read_to_string(path) {
+            Ok(value) => value,
+            Err(_) => continue,
+        };
+        let relative_path = path
+            .strip_prefix(root_path)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .to_string();
+        for (index, line) in content.lines().enumerate() {
+            if !line.to_lowercase().contains(&needle) {
+                continue;
+            }
+            hits.push(FileSearchHit {
+                path: entry.path.clone(),
+                relative_path: relative_path.clone(),
+                name: entry.name.clone(),
+                line: index + 1,
+                text: line.to_string(),
+            });
+            if hits.len() >= max_hits {
+                break;
+            }
+        }
+    }
+    Ok(hits)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -435,6 +519,7 @@ pub fn run() {
             open_url,
             open_terminal,
             git_status,
+            search_file_contents,
             reveal_path
         ])
         .run(tauri::generate_context!())
@@ -561,6 +646,28 @@ mod tests {
         );
         assert_eq!(parsed.changes[1].path, "/repo/src/new.ts");
         assert_eq!(parsed.changes[2].status, "??");
+    }
+
+    #[test]
+    fn searches_searchable_file_contents_case_insensitively() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join("a.ts"),
+            "const foo = 1;\nconsole.log('Needle');\n",
+        )
+        .unwrap();
+        fs::write(dir.path().join("b.md"), "another needle here\n").unwrap();
+        fs::write(dir.path().join("c.png"), "needle but binary extension").unwrap();
+        let hits = search_file_contents(
+            dir.path().to_string_lossy().to_string(),
+            "needle".to_string(),
+            Some(10),
+        )
+        .unwrap();
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].relative_path, "a.ts");
+        assert_eq!(hits[0].line, 2);
+        assert_eq!(hits[1].relative_path, "b.md");
     }
 
     #[test]
