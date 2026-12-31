@@ -325,6 +325,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const [scanEntries, setScanEntries] = useState<ScanEntry[]>([]);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
+  const [treeCollapsed, setTreeCollapsed] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [editingNodeId, setEditingNodeId] = useState<string | null>(null);
@@ -4443,10 +4444,11 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           <FileTreePanel
             tree={filteredTree}
             forceExpanded={query.trim().length > 0}
+            onCollapsedChange={setTreeCollapsed}
             onItemDragStart={beginTreeDrag}
           />
           <div className="canvas-area" ref={canvasAreaRef}>
-            <div className="canvas-hint">
+            <div className={`canvas-hint ${treeCollapsed ? '' : 'is-tree-open'}`}>
               左键拖动平移 · Shift 拖动框选 · 拖动自动吸附对齐（含说明节点） · 滚轮缩放
             </div>
             <div

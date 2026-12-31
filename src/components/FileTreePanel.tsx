@@ -7,6 +7,7 @@ import { FileKindIcon } from './FileKindIcon';
 interface FileTreePanelProps {
   tree: TreeNode[];
   forceExpanded?: boolean;
+  onCollapsedChange?(collapsed: boolean): void;
   onItemDragStart(
     path: string,
     name: string,
@@ -108,6 +109,7 @@ function TreeItem({
 export function FileTreePanel({
   tree,
   forceExpanded = false,
+  onCollapsedChange,
   onItemDragStart,
 }: FileTreePanelProps) {
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -122,11 +124,17 @@ export function FileTreePanel({
     });
   };
 
+  const toggleCollapsed = () => {
+    const next = !collapsed;
+    setCollapsed(next);
+    onCollapsedChange?.(next);
+  };
+
   const toggleButton = (
     <button
       type="button"
       className="tree-panel-toggle"
-      onClick={() => setCollapsed((value) => !value)}
+      onClick={toggleCollapsed}
       data-tooltip={collapsed ? '展开文件目录' : '收起文件目录'}
       aria-label={collapsed ? '展开文件目录' : '收起文件目录'}
       aria-expanded={!collapsed}
