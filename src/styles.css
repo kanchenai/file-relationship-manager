@@ -604,7 +604,8 @@ body.is-dragging-file * {
   width: 368px;
   display: flex;
   flex-direction: column;
-  background: rgba(10, 18, 33, 0.97);
+  background: rgba(10, 18, 33, 0.3);
+  backdrop-filter: blur(2px);
   border-left: 1px solid #263c5c;
   box-shadow: -16px 0 32px rgba(0, 0, 0, 0.35);
   color: var(--text);
