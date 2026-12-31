@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { moveNoteStepBy, moveNoteStepTo } from './noteSteps';
+import { moveNoteStepBy, moveNoteStepForDrop } from './noteSteps';
 import type { NoteStep } from './types';
 
 const steps: NoteStep[] = [
@@ -16,9 +16,22 @@ describe('note step ordering', () => {
     expect(moveNoteStepBy(steps, 'c', 1)).toBe(steps);
   });
 
-  it('moves a step to another row and ignores no-op drops', () => {
-    expect(moveNoteStepTo(steps, 'a', 'c').map((step) => step.id)).toEqual(['b', 'c', 'a']);
-    expect(moveNoteStepTo(steps, 'c', 'a').map((step) => step.id)).toEqual(['c', 'a', 'b']);
-    expect(moveNoteStepTo(steps, 'b', 'b')).toBe(steps);
+  it('inserts a step before or after a drop target', () => {
+    expect(moveNoteStepForDrop(steps, 'a', 'c', true).map((step) => step.id)).toEqual([
+      'b',
+      'c',
+      'a',
+    ]);
+    expect(moveNoteStepForDrop(steps, 'c', 'a', false).map((step) => step.id)).toEqual([
+      'c',
+      'a',
+      'b',
+    ]);
+    expect(moveNoteStepForDrop(steps, 'b', 'c', false).map((step) => step.id)).toEqual([
+      'a',
+      'b',
+      'c',
+    ]);
+    expect(moveNoteStepForDrop(steps, 'b', 'b', true)).toBe(steps);
   });
 });

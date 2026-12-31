@@ -1,7 +1,12 @@
 import { GripVertical, Plus, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import { createPortal } from 'react-dom';
-import { moveNoteStepBy, moveNoteStepTo } from '../lib/noteSteps';
+import { moveNoteStepBy, moveNoteStepForDrop } from '../lib/noteSteps';
 import type { NoteContent, NoteRecord, NoteStep } from '../lib/types';
 
 interface NoteEditorDialogProps {
@@ -30,6 +35,7 @@ export function NoteEditorDialog({ nodeName, note, onSave, onClose }: NoteEditor
   const [text, setText] = useState(note?.content.kind === 'text' ? note.content.text : '');
   const [steps, setSteps] = useState<NoteStep[]>(() => initialSteps(note));
   const [saving, setSaving] = useState(false);
+  const dragStepIdRef = useRef<string | null>(null);
   const [dragStepId, setDragStepId] = useState<string | null>(null);
   const [dragOverStepId, setDragOverStepId] = useState<string | null>(null);
 
@@ -71,8 +77,8 @@ export function NoteEditorDialog({ nodeName, note, onSave, onClose }: NoteEditor
     setSteps((current) => current.filter((step) => step.id !== stepId));
   };
 
-  const reorderSteps = (sourceId: string, targetId: string) => {
-    setSteps((current) => moveNoteStepTo(current, sourceId, targetId));
+  const reorderSteps = (sourceId: string, targetId: string, after: boolean) => {
+    setSteps((current) => moveNoteStepForDrop(current, sourceId, targetId, after));
   };
 
   const moveStepBy = (stepId: string, offset: -1 | 1) => {
@@ -80,8 +86,97 @@ export function NoteEditorDialog({ nodeName, note, onSave, onClose }: NoteEditor
   };
 
   const clearStepDrag = () => {
+    dragStepIdRef.current = null;
     setDragStepId(null);
     setDragOverStepId(null);
+  };
+
+  const getDropPosition = (
+    clientY: number,
+    editor: HTMLElement,
+  ): { id: string; after: boolean } | null => {
+    const rows = Array.from(
+      editor.querySelectorAll<HTMLElement>('[data-step-id]'),
+    );
+    const sourceId = dragStepIdRef.current;
+    const sourceIndex =
+      sourceId === null
+        ? -1
+        : steps.findIndex((step) => step.id === sourceId);
+    for (const row of rows) {
+      const id = row.dataset.stepId;
+      if (!id) continue;
+      const rect = row.getBoundingClientRect();
+      if (clientY >= rect.top && clientY <= rect.bottom) {
+        const targetIndex = steps.findIndex((step) => step.id === id);
+        return {
+          id,
+          after:
+            sourceIndex >= 0 && targetIndex >= 0
+              ? sourceIndex < targetIndex
+              : clientY > rect.top + rect.height / 2,
+        };
+      }
+    }
+    for (const row of rows) {
+      const rect = row.getBoundingClientRect();
+      if (clientY < rect.top) {
+        const id = row.dataset.stepId;
+        if (id) return { id, after: false };
+      }
+    }
+    const last = rows[rows.length - 1];
+    if (!last?.dataset.stepId) return null;
+    return { id: last.dataset.stepId, after: true };
+  };
+
+  const handleStepPointerDown = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    if (saving || event.button !== 0) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    if (
+      !target.closest('.note-step-drag-handle') &&
+      target.closest('input, button')
+    ) {
+      return;
+    }
+    const row = target.closest<HTMLElement>('[data-step-id]');
+    if (!row || !event.currentTarget.contains(row)) return;
+    const id = row.dataset.stepId;
+    if (!id) return;
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    dragStepIdRef.current = id;
+    setDragStepId(id);
+    setDragOverStepId(null);
+  };
+
+  const handleStepPointerMove = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    if (dragStepIdRef.current === null) return;
+    event.preventDefault();
+    const target = getDropPosition(event.clientY, event.currentTarget);
+    setDragOverStepId(target?.id ?? null);
+  };
+
+  const finishStepPointerDrag = (
+    event: ReactPointerEvent<HTMLDivElement>,
+    commit: boolean,
+  ) => {
+    const sourceId = dragStepIdRef.current;
+    if (sourceId === null) return;
+    event.preventDefault();
+    if (commit) {
+      const target = getDropPosition(event.clientY, event.currentTarget);
+      if (target) reorderSteps(sourceId, target.id, target.after);
+    }
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    clearStepDrag();
   };
 
   return createPortal(
@@ -147,7 +242,14 @@ export function NoteEditorDialog({ nodeName, note, onSave, onClose }: NoteEditor
               />
             </label>
           ) : (
-            <div className="note-steps-editor">
+            <div
+              className="note-steps-editor"
+              onPointerDown={handleStepPointerDown}
+              onPointerMove={handleStepPointerMove}
+              onPointerUp={(event) => finishStepPointerDrag(event, true)}
+              onPointerCancel={(event) => finishStepPointerDrag(event, false)}
+              onLostPointerCapture={clearStepDrag}
+            >
               {steps.map((step, index) => (
                 <div
                   className={`note-step-row ${
@@ -159,32 +261,12 @@ export function NoteEditorDialog({ nodeName, note, onSave, onClose }: NoteEditor
                   }`}
                   data-step-id={step.id}
                   key={step.id}
-                  onDragOver={(event) => {
-                    if (!dragStepId) return;
-                    event.preventDefault();
-                    event.dataTransfer.dropEffect = 'move';
-                    setDragOverStepId(step.id);
-                  }}
-                  onDrop={(event) => {
-                    if (!dragStepId) return;
-                    event.preventDefault();
-                    reorderSteps(dragStepId, step.id);
-                    clearStepDrag();
-                  }}
                 >
                   <button
                     type="button"
                     className="note-step-drag-handle"
-                    draggable={!saving}
                     title="拖动调整步骤顺序（也可按 ↑/↓）"
                     aria-label={`拖动调整第 ${index + 1} 步的顺序`}
-                    onDragStart={(event) => {
-                      setDragStepId(step.id);
-                      setDragOverStepId(step.id);
-                      event.dataTransfer.effectAllowed = 'move';
-                      event.dataTransfer.setData('text/plain', step.id);
-                    }}
-                    onDragEnd={clearStepDrag}
                     onKeyDown={(event) => {
                       if (event.key === 'ArrowUp') {
                         event.preventDefault();
