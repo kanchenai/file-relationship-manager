@@ -1004,12 +1004,8 @@ body.is-dragging-file * {
   white-space: nowrap;
 }
 
-.version-date-field {
+.version-date-field.bp6-input-group {
   width: 132px;
-}
-
-.version-date-field .bp6-input-group {
-  width: 100%;
 }
 
 .version-date-field .bp6-input {
