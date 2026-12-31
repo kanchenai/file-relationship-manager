@@ -906,6 +906,7 @@ body.is-dragging-file * {
   display: flex;
   flex-direction: column;
   gap: 7px;
+  touch-action: none;
 }
 
 .node-version-row {

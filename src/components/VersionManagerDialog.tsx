@@ -3,7 +3,7 @@ import {
   useEffect,
   useRef,
   useState,
-  type DragEvent as ReactDragEvent,
+  type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
 import type { NodeVersionRecord } from '../lib/types';
@@ -59,29 +59,12 @@ export function VersionManagerDialog({
     setDropTarget(null);
   };
 
-  const handleDragStart = (
-    event: ReactDragEvent<HTMLLIElement>,
-    version: NodeVersionRecord,
-  ) => {
-    const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest('input, button')) {
-      event.preventDefault();
-      return;
-    }
-    if (event.dataTransfer) {
-      event.dataTransfer.effectAllowed = 'move';
-      event.dataTransfer.setData('text/plain', String(version.id));
-    }
-    draggingIdRef.current = version.id;
-    setDraggingId(version.id);
-    setDropTarget(null);
-  };
-
   const getDropPosition = (
-    event: ReactDragEvent<HTMLOListElement>,
+    clientY: number,
+    list: HTMLOListElement,
   ): { id: number; after: boolean } | null => {
     const rows = Array.from(
-      event.currentTarget.querySelectorAll<HTMLElement>('[data-version-id]'),
+      list.querySelectorAll<HTMLElement>('[data-version-id]'),
     );
     const sourceId = draggingIdRef.current;
     const sourceIndex =
@@ -92,20 +75,20 @@ export function VersionManagerDialog({
       const id = Number(row.dataset.versionId);
       if (!Number.isFinite(id)) continue;
       const rect = row.getBoundingClientRect();
-      if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
+      if (clientY >= rect.top && clientY <= rect.bottom) {
         const targetIndex = versions.findIndex((version) => version.id === id);
         return {
           id,
           after:
             sourceIndex >= 0 && targetIndex >= 0
               ? sourceIndex < targetIndex
-              : event.clientY > rect.top + rect.height / 2,
+              : clientY > rect.top + rect.height / 2,
         };
       }
     }
     for (const row of rows) {
       const rect = row.getBoundingClientRect();
-      if (event.clientY < rect.top) {
+      if (clientY < rect.top) {
         const id = Number(row.dataset.versionId);
         if (Number.isFinite(id)) return { id, after: false };
       }
@@ -115,38 +98,61 @@ export function VersionManagerDialog({
     return { id: Number(last.dataset.versionId), after: true };
   };
 
-  const handleListDragOver = (event: ReactDragEvent<HTMLOListElement>) => {
-    const sourceId = draggingIdRef.current;
-    if (sourceId === null) return;
+  const handleListPointerDown = (
+    event: ReactPointerEvent<HTMLOListElement>,
+  ) => {
+    if (event.button !== 0) return;
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target || target.closest('input, button')) return;
+    const row = target.closest<HTMLElement>('[data-version-id]');
+    if (!row || !event.currentTarget.contains(row)) return;
+    const id = Number(row.dataset.versionId);
+    if (!Number.isFinite(id)) return;
     event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-    const target = getDropPosition(event);
-    if (target) {
-      setDropTarget((previous) =>
-        previous?.id === target.id && previous.after === target.after
-          ? previous
-          : target,
-      );
-    }
+    event.currentTarget.setPointerCapture(event.pointerId);
+    draggingIdRef.current = id;
+    setDraggingId(id);
+    setDropTarget(null);
   };
 
-  const handleListDrop = (event: ReactDragEvent<HTMLOListElement>) => {
+  const handleListPointerMove = (
+    event: ReactPointerEvent<HTMLOListElement>,
+  ) => {
+    if (draggingIdRef.current === null) return;
     event.preventDefault();
-    const draggedId = draggingIdRef.current;
-    const target = getDropPosition(event);
-    if (draggedId === null || target === null) {
-      clearDrag();
-      return;
-    }
-    const orderedIds = reorderVersionIdsForDrop(
-      versions,
-      draggedId,
-      target.id,
-      target.after,
+    const target = getDropPosition(event.clientY, event.currentTarget);
+    if (!target) return;
+    setDropTarget((previous) =>
+      previous?.id === target.id && previous.after === target.after
+        ? previous
+        : target,
     );
-    const currentIds = versions.map((item) => item.id);
-    if (orderedIds.join(',') !== currentIds.join(',')) {
-      onReorderVersions(orderedIds);
+  };
+
+  const finishPointerDrag = (
+    event: ReactPointerEvent<HTMLOListElement>,
+    commit: boolean,
+  ) => {
+    const draggedId = draggingIdRef.current;
+    if (draggedId === null) return;
+    event.preventDefault();
+    if (commit) {
+      const target = getDropPosition(event.clientY, event.currentTarget);
+      if (target) {
+        const orderedIds = reorderVersionIdsForDrop(
+          versions,
+          draggedId,
+          target.id,
+          target.after,
+        );
+        const currentIds = versions.map((item) => item.id);
+        if (orderedIds.join(',') !== currentIds.join(',')) {
+          onReorderVersions(orderedIds);
+        }
+      }
+    }
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
     }
     clearDrag();
   };
@@ -190,11 +196,11 @@ export function VersionManagerDialog({
           ) : (
             <ol
               className="node-version-list"
-              onDragEnter={(event) => {
-                if (draggingIdRef.current !== null) event.preventDefault();
-              }}
-              onDragOver={handleListDragOver}
-              onDrop={handleListDrop}
+              onPointerDown={handleListPointerDown}
+              onPointerMove={handleListPointerMove}
+              onPointerUp={(event) => finishPointerDrag(event, true)}
+              onPointerCancel={(event) => finishPointerDrag(event, false)}
+              onLostPointerCapture={clearDrag}
             >
               {versions.map((version, index) => {
                 const isLatest = index === versions.length - 1;
@@ -211,9 +217,6 @@ export function VersionManagerDialog({
                       isLatest ? 'is-latest' : ''
                     } ${draggingId === version.id ? 'is-dragging' : ''} ${dropClass}`}
                     data-version-id={version.id}
-                    draggable
-                    onDragStart={(event) => handleDragStart(event, version)}
-                    onDragEnd={clearDrag}
                   >
                     <span
                       className="node-version-drag-handle"
