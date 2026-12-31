@@ -195,6 +195,30 @@ describe('node repositories', () => {
     ).toMatchObject({ isText: true, missing: true, collapsed: true });
   });
 
+  it('stores link nodes as text-like nodes without creating a file version', async () => {
+    const { db, project } = await setup();
+    const node = await insertNode(db, {
+      projectId: project.id,
+      nodeType: 'file',
+      isLink: true,
+      path: '__link__:docs',
+      origin: 'project',
+      name: '文档',
+      extension: '',
+      size: null,
+      mtime: null,
+      x: 0,
+      y: 0,
+      content: 'https://example.com/docs',
+    });
+    expect(node).toMatchObject({
+      isText: true,
+      isLink: true,
+      content: 'https://example.com/docs',
+    });
+    expect(await listNodeVersions(db, project.id)).toEqual([]);
+  });
+
   it('binds node flags as numeric values for the SQLite plugin', async () => {
     const base = new TestDb();
     const project = await createProject(base, 'flags', '/flags', 100);
@@ -584,6 +608,7 @@ describe('schema migrations', () => {
         'collapsed',
         'parent_label',
         'is_text',
+        'is_link',
         'content',
       ]),
     );

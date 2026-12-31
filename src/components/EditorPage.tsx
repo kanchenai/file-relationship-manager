@@ -14,6 +14,7 @@ import {
   ArrowLeft,
   Box,
   CircleAlert,
+  ExternalLink,
   FileSearch,
   FileText,
   GitBranch,
@@ -134,6 +135,7 @@ import {
 } from '../lib/refresh';
 import { defaultsToOwnership, getOwnershipCandidates } from '../lib/relationships';
 import { nodeMatchesQuery } from '../lib/search';
+import { normalizeHttpUrl } from '../lib/urls';
 import {
   compareNodeVersions,
   isSameFileKind,
@@ -208,6 +210,7 @@ interface ArrangeNetwork {
 interface TextNodeDialogState {
   anchor: XYPosition;
   connection: ConnectionDraftState | null;
+  mode: 'text' | 'link';
 }
 
 interface DragGhostState {
@@ -2514,10 +2517,14 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     }
   }
 
-  function openTextNodeDialog(anchor: XYPosition, connection: ConnectionDraftState | null = null) {
+  function openTextNodeDialog(
+    anchor: XYPosition,
+    connection: ConnectionDraftState | null = null,
+    mode: 'text' | 'link' = 'text',
+  ) {
     setMenu(null);
     setConnectionMenu(null);
-    setTextNodeDialog({ anchor, connection });
+    setTextNodeDialog({ anchor, connection, mode });
   }
 
   async function createTextNode(title: string, content: string) {
@@ -2527,6 +2534,9 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     if (!dialog) return;
     if (!db || !currentProject) throw new Error('项目已关闭');
     try {
+      const isLink = dialog.mode === 'link';
+      const linkUrl = isLink ? normalizeHttpUrl(content) : null;
+      if (isLink && !linkUrl) throw new Error('链接地址无效');
       const targetHandle = dialog.connection
         ? targetHandleForSource(dialog.connection.sourceHandleId)
         : null;
@@ -2545,13 +2555,14 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         projectId: currentProject.id,
         nodeType: 'file',
         isText: true,
+        isLink,
         path: newNodePath(),
         origin: 'project',
         name: title,
         extension: '',
         size: null,
         mtime: null,
-        content,
+        content: isLink ? linkUrl! : content,
         x: position.x,
         y: position.y,
       });
@@ -2572,7 +2583,10 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       }
       void touchProject(db, currentProject.id, Date.now());
     } catch (error) {
-      toast.push(`新建文本节点失败：${String(error)}`, 'error');
+      toast.push(
+        `新建${dialog.mode === 'link' ? '链接' : '文本'}节点失败：${String(error)}`,
+        'error',
+      );
       throw error;
     }
   }
@@ -3926,6 +3940,21 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     setVersionManagerNodeId(Number(nodeId));
   }
 
+  async function openLinkNode(nodeId: string) {
+    const node = nodesRef.current.find((item) => item.id === nodeId);
+    if (!node?.data.record.isLink) return;
+    const url = normalizeHttpUrl(node.data.record.content);
+    if (!url) {
+      toast.push('链接地址无效，请先编辑链接节点的地址', 'error');
+      return;
+    }
+    try {
+      await invoke('open_url', { url });
+    } catch (error) {
+      toast.push(`打开链接失败：${String(error)}`, 'error');
+    }
+  }
+
   function goToNextMatch() {
     const matches = nodesRef.current.filter((node) =>
       nodeMatchesQuery(node.data.record, query),
@@ -4034,6 +4063,15 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         ) ||
         notesRef.current.some((note) => note.nodeId === Number(current.nodeId));
       return [
+        ...(node.data.record.isLink
+          ? [
+              {
+                label: '跳转',
+                icon: <ExternalLink size={15} />,
+                onSelect: () => void openLinkNode(current.nodeId),
+              },
+            ]
+          : []),
         {
           label: '重命名',
           icon: <Pencil size={15} />,
@@ -4202,6 +4240,11 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
             onSelect: () => openTextNodeDialog(current.position),
           },
           {
+            label: '链接节点',
+            icon: <Link2 size={15} />,
+            onSelect: () => openTextNodeDialog(current.position, null, 'link'),
+          },
+          {
             label: '文件节点',
             icon: <FileSearch size={15} />,
             onSelect: () => openAddDialog('project', current.position),
@@ -4244,6 +4287,11 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         label: '文本节点…',
         icon: <FileText size={15} />,
         onSelect: () => openTextNodeDialog(draft.flowPosition, draft),
+      },
+      {
+        label: '链接节点…',
+        icon: <Link2 size={15} />,
+        onSelect: () => openTextNodeDialog(draft.flowPosition, draft, 'link'),
       },
       {
         label: '说明节点…',
@@ -4635,6 +4683,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
 
         {textNodeDialog && (
           <TextNodeDialog
+            mode={textNodeDialog.mode}
             onSave={createTextNode}
             onClose={() => setTextNodeDialog(null)}
           />

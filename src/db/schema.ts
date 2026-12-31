@@ -24,6 +24,7 @@ export const SCHEMA_STATEMENTS: string[] = [
     description TEXT NOT NULL DEFAULT '',
     content TEXT NOT NULL DEFAULT '',
     is_text INTEGER NOT NULL DEFAULT 0,
+    is_link INTEGER NOT NULL DEFAULT 0,
     missing INTEGER NOT NULL DEFAULT 0,
     collapsed INTEGER NOT NULL DEFAULT 0,
     parent_label TEXT NOT NULL DEFAULT '',
@@ -110,6 +111,7 @@ export const NODE_COLUMN_MIGRATIONS: Array<{ name: string; definition: string }>
   { name: 'collapsed', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { name: 'parent_label', definition: "TEXT NOT NULL DEFAULT ''" },
   { name: 'is_text', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  { name: 'is_link', definition: 'INTEGER NOT NULL DEFAULT 0' },
   { name: 'content', definition: "TEXT NOT NULL DEFAULT ''" },
 ];
 

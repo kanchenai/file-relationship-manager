@@ -9,6 +9,7 @@ function node(
     projectId: 1,
     path: `/proj/${partial.id}`,
     isText: false,
+    isLink: false,
     origin: 'project',
     parentLabel: '',
     name: `node-${partial.id}`,

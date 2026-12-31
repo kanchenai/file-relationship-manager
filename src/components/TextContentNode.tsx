@@ -1,5 +1,5 @@
 import { Handle, Position, type NodeProps } from '@xyflow/react';
-import { FileText } from 'lucide-react';
+import { FileText, Link2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useAutoFocusInput } from '../hooks/useAutoFocusInput';
 import type { FileFlowNode } from '../lib/flow';
@@ -15,6 +15,7 @@ import { useBoard } from './BoardContext';
 export function TextContentNode({ id, data, selected }: NodeProps<FileFlowNode>) {
   const board = useBoard();
   const record = data.record;
+  const isLink = record.isLink;
   const editingName = board.renamingNodeId === id;
   const editingDescription = board.editingNodeId === id;
   const editingContent = board.editingContentNodeId === id;
@@ -67,7 +68,9 @@ export function TextContentNode({ id, data, selected }: NodeProps<FileFlowNode>)
   return (
     <div className="node-shell">
       <div
-        className={`file-node text-content-node ${selected ? 'is-selected' : ''} ${
+        className={`file-node text-content-node ${isLink ? 'link-content-node' : ''} ${
+          selected ? 'is-selected' : ''
+        } ${
           matched ? 'is-match' : ''
         }`}
       >
@@ -77,7 +80,7 @@ export function TextContentNode({ id, data, selected }: NodeProps<FileFlowNode>)
         <div className="file-node-body">
           <div className="file-node-name-row">
             <span className="file-node-kind">
-              <FileText size={14} />
+              {isLink ? <Link2 size={14} /> : <FileText size={14} />}
             </span>
             {editingName ? (
               <input
@@ -117,7 +120,7 @@ export function TextContentNode({ id, data, selected }: NodeProps<FileFlowNode>)
             className={`text-content-node-content nowheel nokey ${
               editingContent ? 'is-editing' : ''
             } ${editingContent ? 'nodrag' : ''}`}
-            title={editingContent ? undefined : '双击编辑内容'}
+            title={editingContent ? undefined : isLink ? '双击编辑链接地址' : '双击编辑内容'}
             onDoubleClick={(event) => {
               event.stopPropagation();
               if (!editingContent) board.startEditingContent(id);
@@ -129,7 +132,7 @@ export function TextContentNode({ id, data, selected }: NodeProps<FileFlowNode>)
                 className="nodrag nowheel nokey"
                 rows={6}
                 value={contentDraft}
-                placeholder="输入内容……"
+                placeholder={isLink ? '输入链接地址……' : '输入内容……'}
                 onChange={(event) => setContentDraft(event.target.value)}
                 onBlur={commitContent}
                 onClick={(event) => event.stopPropagation()}
@@ -148,7 +151,9 @@ export function TextContentNode({ id, data, selected }: NodeProps<FileFlowNode>)
             ) : record.content ? (
               record.content
             ) : (
-              <span className="description-placeholder">双击编辑内容……</span>
+              <span className="description-placeholder">
+                {isLink ? '双击编辑链接地址……' : '双击编辑内容……'}
+              </span>
             )}
           </div>
         </div>

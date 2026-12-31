@@ -17,6 +17,7 @@ function node(
     projectId: 1,
     nodeType: 'file',
     isText: false,
+    isLink: false,
     path: `/proj/${partial.id}`,
     origin: 'project',
     parentLabel: '',

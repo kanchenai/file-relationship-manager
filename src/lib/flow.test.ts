@@ -20,6 +20,7 @@ function node(
     projectId: 1,
     path: `/proj/${partial.id}`,
     isText: false,
+    isLink: false,
     origin: 'project',
     parentId: null,
     parentLabel: '',

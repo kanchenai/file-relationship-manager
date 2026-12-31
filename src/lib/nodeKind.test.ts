@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   isFileLikeNode,
+  isLinkNode,
   isOrdinaryNode,
   isSyntheticNodePath,
   isTextContentNode,
@@ -23,16 +24,21 @@ describe('nodeKind', () => {
     expect(isFileLikeNode({ nodeType: 'parent', isText: false })).toBe(false);
     expect(isTextContentNode({ isText: true })).toBe(true);
     expect(isTextContentNode({ isText: false })).toBe(false);
+    expect(isLinkNode({ isLink: true })).toBe(true);
+    expect(isLinkNode({ isLink: false })).toBe(false);
   });
 
   it('labels node kinds for pickers and summaries', () => {
-    expect(nodeKindLabel({ nodeType: 'parent', isText: false, origin: 'project' })).toBe(
+    expect(nodeKindLabel({ nodeType: 'parent', isText: false, isLink: false, origin: 'project' })).toBe(
       '普通节点',
     );
-    expect(nodeKindLabel({ nodeType: 'file', isText: true, origin: 'project' })).toBe(
+    expect(nodeKindLabel({ nodeType: 'file', isText: true, isLink: false, origin: 'project' })).toBe(
       '文本节点',
     );
-    expect(nodeKindLabel({ nodeType: 'file', isText: false, origin: 'external' })).toBe(
+    expect(nodeKindLabel({ nodeType: 'file', isText: true, isLink: true, origin: 'project' })).toBe(
+      '链接节点',
+    );
+    expect(nodeKindLabel({ nodeType: 'file', isText: false, isLink: false, origin: 'external' })).toBe(
       '外部文件',
     );
   });

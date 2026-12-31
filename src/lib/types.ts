@@ -26,8 +26,10 @@ export interface NodeRecord {
   id: number;
   projectId: number;
   nodeType: NodeType;
-  /** True for the content-bearing text node, which is file-like (a leaf). */
+  /** True for content-bearing text/link nodes, which are file-like (leaves). */
   isText: boolean;
+  /** True for a link node; `content` holds its web address. */
+  isLink: boolean;
   path: string;
   origin: FileOrigin;
   parentId: number | null;

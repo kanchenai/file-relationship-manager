@@ -4,6 +4,7 @@ import {
   Box,
   FileText,
   Layers,
+  Link2,
   Pencil,
   Plus,
   Trash2,
@@ -49,6 +50,7 @@ export function NodePreviewPanel({
   const board = useBoard();
   const record = node.data.record;
   const isTextContent = record.isText;
+  const isLink = record.isLink;
   const isDiskFile = record.nodeType === 'file' && !isTextContent;
   const isImage = isDiskFile && isImageExtension(record.extension);
   const isText = isDiskFile && isTextPreviewExtension(record.extension);
@@ -104,23 +106,27 @@ export function NodePreviewPanel({
       ? null
       : nodes.find((candidate) => candidate.data.record.id === record.parentId)?.data.record ??
         null;
-  const meta = isTextContent
-    ? '文本节点'
-    : isDiskFile
-      ? [
-          record.extension ? record.extension.toUpperCase() : '文件',
-          record.origin === 'external' ? '外部' : null,
-        ]
-          .filter(Boolean)
-          .join(' · ')
-      : '普通节点';
+  const meta = isLink
+    ? '链接节点'
+    : isTextContent
+      ? '文本节点'
+      : isDiskFile
+        ? [
+            record.extension ? record.extension.toUpperCase() : '文件',
+            record.origin === 'external' ? '外部' : null,
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : '普通节点';
 
   return (
     <aside className="node-preview-panel" aria-label="节点预览" data-node-id={node.id}>
       <section className="node-preview-content" aria-label="内容">
         <div className="node-preview-head">
           <span className="node-preview-kind">
-            {isTextContent ? (
+            {isLink ? (
+              <Link2 size={17} />
+            ) : isTextContent ? (
               <FileText size={17} />
             ) : isDiskFile ? (
               <FileKindIcon extension={record.extension} size={17} />
@@ -344,11 +350,14 @@ function NodeRelationshipSummary({
 
 function TextContentPreview({ node }: { node: FileFlowNode }) {
   const content = node.data.record.content;
+  const isLink = node.data.record.isLink;
   return (
     <div className="node-preview-text-content">
       {content || (
         <span className="description-placeholder">
-          暂无内容。双击画布上的文本节点可编辑内容。
+          {isLink
+            ? '暂无链接地址。双击画布上的链接节点可编辑地址。'
+            : '暂无内容。双击画布上的文本节点可编辑内容。'}
         </span>
       )}
     </div>

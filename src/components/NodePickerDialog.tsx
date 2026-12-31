@@ -1,9 +1,10 @@
-import { Box, FileText, Search, X } from 'lucide-react';
+import { Box, FileText, Link2, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { FileFlowNode } from '../lib/flow';
 import {
   isOrdinaryNode,
+  isLinkNode,
   isTextContentNode,
   nodeKindLabel,
 } from '../lib/nodeKind';
@@ -75,7 +76,9 @@ export function NodePickerDialog({
                   onClick={() => onPick(node.id)}
                 >
                   <span className="node-pick-icon">
-                    {isTextContentNode(record) ? (
+                    {isLinkNode(record) ? (
+                      <Link2 size={15} />
+                    ) : isTextContentNode(record) ? (
                       <FileText size={15} />
                     ) : isOrdinaryNode(record) ? (
                       <Box size={15} />

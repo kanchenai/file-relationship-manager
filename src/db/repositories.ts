@@ -30,6 +30,7 @@ interface NodeRow {
   projectId: number;
   nodeType: string;
   isText: SqlFlag;
+  isLink: SqlFlag;
   path: string;
   origin: string;
   parentId: number | null;
@@ -117,6 +118,7 @@ function mapNode(row: NodeRow): NodeRecord {
     projectId: Number(row.projectId),
     nodeType: row.nodeType === 'parent' ? 'parent' : 'file',
     isText: readSqlFlag(row.isText),
+    isLink: readSqlFlag(row.isLink),
     path: row.path,
     origin: row.origin === 'external' ? 'external' : 'project',
     parentId: row.parentId === null || row.parentId === undefined ? null : Number(row.parentId),
@@ -300,6 +302,7 @@ export interface NewNodeInput {
   projectId: number;
   nodeType?: NodeType;
   isText?: boolean;
+  isLink?: boolean;
   path: string;
   origin: FileOrigin;
   parentId?: number | null;
@@ -318,7 +321,7 @@ export interface NewNodeInput {
 
 const NODE_COLUMNS = `id, project_id AS projectId, node_type AS nodeType, path, origin,
   parent_id AS parentId, parent_label AS parentLabel, name, extension, size, mtime, x, y, width, height,
-  description, content, is_text AS isText, missing, collapsed`;
+  description, content, is_text AS isText, is_link AS isLink, missing, collapsed`;
 
 const NODE_VERSION_COLUMNS = `id, project_id AS projectId, node_id AS nodeId, path, name,
   extension, origin, size, mtime, missing, version_date AS versionDate,
@@ -342,7 +345,11 @@ export async function listNodes(db: SqlDb, projectId: number): Promise<NodeRecor
 
 export async function insertNode(db: SqlDb, input: NewNodeInput): Promise<NodeRecord> {
   const nodeType = input.nodeType ?? 'file';
-  if (nodeType === 'file' && !input.isText) {
+  const isLink = Boolean(input.isLink);
+  // Link nodes are content nodes too, so they follow text-node ownership and
+  // version rules instead of creating a physical-file version.
+  const isText = Boolean(input.isText || isLink);
+  if (nodeType === 'file' && !isText) {
     const existingVersion = await db.select<Array<{ id: number }>>(
       'SELECT id FROM node_versions WHERE project_id = $1 AND path = $2 LIMIT 1',
       [input.projectId, input.path],
@@ -354,12 +361,12 @@ export async function insertNode(db: SqlDb, input: NewNodeInput): Promise<NodeRe
   const result = await db.execute(
     `INSERT INTO nodes
        (project_id, node_type, is_text, path, origin, parent_id, name, extension, size, mtime,
-        x, y, width, height, description, content, missing)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
+        x, y, width, height, description, content, missing, is_link)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)`,
     [
       input.projectId,
       nodeType,
-      writeSqlFlag(input.isText),
+      writeSqlFlag(isText),
       input.path,
       input.origin,
       input.parentId ?? null,
@@ -374,6 +381,7 @@ export async function insertNode(db: SqlDb, input: NewNodeInput): Promise<NodeRe
       input.description ?? '',
       input.content ?? '',
       writeSqlFlag(input.missing),
+      writeSqlFlag(isLink),
     ],
   );
   const node = await getNode(db, Number(result.lastInsertId));
