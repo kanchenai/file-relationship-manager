@@ -14,6 +14,9 @@ interface AddFilesDialogProps {
   onClose(): void;
   onAddProjectFiles(paths: string[]): void;
   onAddExternalFiles(paths: string[]): void;
+  title?: string;
+  single?: boolean;
+  confirmLabel?: string;
 }
 
 const MAX_VISIBLE = 200;
@@ -49,6 +52,9 @@ export function AddFilesDialog({
   onClose,
   onAddProjectFiles,
   onAddExternalFiles,
+  title = '添加文件到画布',
+  single = false,
+  confirmLabel,
 }: AddFilesDialogProps) {
   const [tab, setTab] = useState<AddFilesTab>(initialTab);
   const [filter, setFilter] = useState('');
@@ -68,6 +74,7 @@ export function AddFilesDialog({
 
   const togglePath = (path: string) => {
     setSelected((previous) => {
+      if (single) return new Set([path]);
       const next = new Set(previous);
       if (next.has(path)) next.delete(path);
       else next.add(path);
@@ -76,8 +83,13 @@ export function AddFilesDialog({
   };
 
   const pickExternal = async () => {
-    const result = await open({ multiple: true, title: '选择外部文件' });
-    if (Array.isArray(result)) {
+    const result = await open({
+      multiple: !single,
+      title: single ? '选择版本文件' : '选择外部文件',
+    });
+    if (single) {
+      if (typeof result === 'string') setExternalPaths([result]);
+    } else if (Array.isArray(result)) {
       setExternalPaths((previous) => Array.from(new Set([...previous, ...result])));
     }
   };
@@ -94,7 +106,7 @@ export function AddFilesDialog({
   };
 
   return (
-    <Modal title="添加文件到画布" onClose={onClose}>
+    <Modal title={title} onClose={onClose}>
       <div className="modal-tabs">
         <button
           className={tab === 'project' ? 'active' : ''}
@@ -130,7 +142,8 @@ export function AddFilesDialog({
               visible.map((file) => (
                 <label key={file.path} className="file-pick-row" title={file.path}>
                   <input
-                    type="checkbox"
+                    type={single ? 'radio' : 'checkbox'}
+                    name={single ? 'file-pick-single' : undefined}
                     checked={selected.has(file.path)}
                     onChange={() => togglePath(file.path)}
                   />
@@ -150,7 +163,9 @@ export function AddFilesDialog({
       ) : (
         <div className="external-pane">
           <p className="external-hint">
-            外部文件只记录绝对路径，不会复制到项目里。也可以直接把文件从访达/资源管理器拖进画布。
+            {single
+              ? '外部文件只记录绝对路径，不会复制到项目里。添加版本时只能选择同一文件类型的文件。'
+              : '外部文件只记录绝对路径，不会复制到项目里。也可以直接把文件从访达/资源管理器拖进画布。'}
           </p>
           <button className="ghost-btn" onClick={pickExternal} type="button">
             <FolderOpen size={16} /> 选择文件…
@@ -190,7 +205,10 @@ export function AddFilesDialog({
           disabled={tab === 'project' ? selected.size === 0 : externalPaths.length === 0}
           type="button"
         >
-          {tab === 'project' ? `添加 ${selected.size} 个文件` : `添加 ${externalPaths.length} 个文件`}
+          {confirmLabel ??
+            (tab === 'project'
+              ? `添加 ${selected.size} 个文件`
+              : `添加 ${externalPaths.length} 个文件`)}
         </button>
       </div>
     </Modal>

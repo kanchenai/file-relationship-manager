@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { computeRefreshPatches } from './refresh';
-import type { NodeRecord, PathStat, ScanEntry } from './types';
+import { computeNodeVersionRefreshPatches, computeRefreshPatches } from './refresh';
+import type { NodeRecord, NodeVersionRecord, PathStat, ScanEntry } from './types';
 
 function node(partial: Partial<NodeRecord> & Pick<NodeRecord, 'id' | 'path' | 'origin'>): NodeRecord {
   return {
@@ -85,5 +85,70 @@ describe('computeRefreshPatches', () => {
       isText: true,
     });
     expect(computeRefreshPatches([textNode], [], [])).toEqual([]);
+  });
+});
+
+describe('computeNodeVersionRefreshPatches', () => {
+  const versions: NodeVersionRecord[] = [
+    {
+      id: 11,
+      projectId: 1,
+      nodeId: 1,
+      path: '/proj/a.txt',
+      name: 'a.txt',
+      extension: 'txt',
+      origin: 'project',
+      size: null,
+      mtime: null,
+      missing: false,
+      versionDate: null,
+      sortOrder: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    {
+      id: 12,
+      projectId: 1,
+      nodeId: 1,
+      path: '/outside/logo.png',
+      name: 'logo.png',
+      extension: 'png',
+      origin: 'external',
+      size: null,
+      mtime: null,
+      missing: false,
+      versionDate: '2026-12-31',
+      sortOrder: 1,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+
+  it('refreshes each version from the scan or path stats independently', () => {
+    expect(
+      computeNodeVersionRefreshPatches(
+        versions,
+        [
+          { path: '/proj/a.txt', name: 'a.txt', isDir: false, size: 5, mtime: 3 },
+        ],
+        [
+          { path: '/outside/logo.png', exists: true, isDir: false, size: 42, mtime: 7 },
+        ],
+      ),
+    ).toEqual([
+      { id: 11, missing: false, size: 5, mtime: 3 },
+      { id: 12, missing: false, size: 42, mtime: 7 },
+    ]);
+  });
+
+  it('uses stats for every version when the scan fails', () => {
+    expect(
+      computeNodeVersionRefreshPatches(versions, null, [
+        { path: '/proj/a.txt', exists: true, isDir: false, size: 8, mtime: 9 },
+      ]),
+    ).toEqual([
+      { id: 11, missing: false, size: 8, mtime: 9 },
+      { id: 12, missing: true, size: null, mtime: null },
+    ]);
   });
 });

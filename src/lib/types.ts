@@ -47,6 +47,24 @@ export interface NodeRecord {
   collapsed: boolean;
 }
 
+export interface NodeVersionRecord {
+  id: number;
+  projectId: number;
+  nodeId: number;
+  path: string;
+  name: string;
+  extension: string;
+  origin: FileOrigin;
+  size: number | null;
+  mtime: number | null;
+  missing: boolean;
+  /** Optional display date; it never affects the manual version order. */
+  versionDate: string | null;
+  sortOrder: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface EdgeRecord {
   id: number;
   projectId: number;

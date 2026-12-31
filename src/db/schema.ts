@@ -29,6 +29,23 @@ export const SCHEMA_STATEMENTS: string[] = [
     parent_label TEXT NOT NULL DEFAULT '',
     UNIQUE(project_id, path)
   )`,
+  `CREATE TABLE IF NOT EXISTS node_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    node_id INTEGER NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    name TEXT NOT NULL,
+    extension TEXT NOT NULL DEFAULT '',
+    origin TEXT NOT NULL CHECK (origin IN ('project', 'external')),
+    size INTEGER,
+    mtime INTEGER,
+    missing INTEGER NOT NULL DEFAULT 0,
+    version_date TEXT,
+    sort_order INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE(project_id, path)
+  )`,
   `CREATE TABLE IF NOT EXISTS node_notes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -58,6 +75,9 @@ export const SCHEMA_STATEMENTS: string[] = [
     UNIQUE(project_id, source_node_id, target_node_id)
   )`,
   `CREATE INDEX IF NOT EXISTS idx_nodes_project_id ON nodes(project_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_node_versions_project_id ON node_versions(project_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_node_versions_node_id ON node_versions(node_id)`,
+  `CREATE INDEX IF NOT EXISTS idx_node_versions_node_order ON node_versions(node_id, sort_order)`,
   `CREATE INDEX IF NOT EXISTS idx_edges_project_id ON edges(project_id)`,
   `CREATE INDEX IF NOT EXISTS idx_node_notes_node_id ON node_notes(node_id)`,
   `CREATE TABLE IF NOT EXISTS note_edges (

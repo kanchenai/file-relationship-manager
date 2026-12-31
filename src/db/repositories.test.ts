@@ -2,8 +2,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { SCHEMA_STATEMENTS, nodeColumnMigrationStatements } from './schema';
 import { migrateLegacyContainers } from './legacyContainerMigration';
+import { migrateNodeVersions } from './nodeVersionMigration';
 import {
   createProject,
+  deleteNodeVersion,
   deleteNodeNote,
   deleteNode,
   deleteProject,
@@ -11,8 +13,10 @@ import {
   insertNoteEdge,
   insertEdge,
   insertNode,
+  insertNodeVersion,
   listEdges,
   listNoteEdges,
+  listNodeVersions,
   listNodes,
   listNotes,
   listProjects,
@@ -24,6 +28,10 @@ import {
   updateNodeParentId,
   updateNodeParentLabel,
   updateNodePosition,
+  updateNodeActiveFile,
+  updateNodeVersionDate,
+  updateNodeVersionMetrics,
+  updateNodeVersionOrders,
   updateNodeWidth,
   updateNodeNote,
   updateNoteEdgeLabel,
@@ -91,6 +99,7 @@ describe('project repositories', () => {
     await deleteProject(db, project.id);
     expect(await listProjects(db)).toEqual([]);
     expect(await listNodes(db, project.id)).toEqual([]);
+    expect(await listNodeVersions(db, project.id)).toEqual([]);
   });
 });
 
@@ -396,6 +405,152 @@ describe('node repositories', () => {
       parentLabel: '',
     });
   });
+
+  it('creates an initial version for file nodes but not for text or ordinary nodes', async () => {
+    const { db, project } = await setup();
+    const file = await insertNode(db, {
+      projectId: project.id,
+      path: '/proj/a.txt',
+      origin: 'project',
+      name: 'a.txt',
+      extension: 'txt',
+      size: 3,
+      mtime: 5,
+      x: 1,
+      y: 2,
+    });
+    const text = await insertNode(db, {
+      projectId: project.id,
+      nodeType: 'file',
+      isText: true,
+      path: '__parent__:text-version',
+      origin: 'project',
+      name: '文本',
+      extension: '',
+      size: null,
+      mtime: null,
+      x: 0,
+      y: 0,
+    });
+    const parent = await insertNode(db, {
+      projectId: project.id,
+      nodeType: 'parent',
+      path: '__parent__:no-version',
+      origin: 'project',
+      name: '分组',
+      extension: '',
+      size: null,
+      mtime: null,
+      x: 0,
+      y: 0,
+    });
+
+    expect(await listNodeVersions(db, project.id)).toEqual([
+      expect.objectContaining({
+        nodeId: file.id,
+        path: '/proj/a.txt',
+        sortOrder: 0,
+        versionDate: null,
+      }),
+    ]);
+    expect(await listNodeVersions(db, project.id)).not.toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ nodeId: text.id }),
+        expect.objectContaining({ nodeId: parent.id }),
+      ]),
+    );
+    await deleteNode(db, file.id);
+    expect(await listNodeVersions(db, project.id)).toEqual([]);
+  });
+
+  it('orders versions, stores an optional date, and updates the active node file', async () => {
+    const { db, project } = await setup();
+    const node = await insertNode(db, {
+      projectId: project.id,
+      path: '/proj/a.txt',
+      origin: 'project',
+      name: '逻辑文件',
+      extension: 'txt',
+      size: 3,
+      mtime: 5,
+      x: 1,
+      y: 2,
+    });
+    const first = (await listNodeVersions(db, project.id))[0];
+    const second = await insertNodeVersion(db, {
+      projectId: project.id,
+      nodeId: node.id,
+      path: '/proj/b.txt',
+      name: 'b.txt',
+      extension: 'txt',
+      origin: 'project',
+      size: 6,
+      mtime: 7,
+    });
+    expect(second.sortOrder).toBe(1);
+
+    await updateNodeVersionOrders(db, node.id, [second.id, first.id]);
+    await updateNodeVersionDate(db, second.id, '2026-12-31');
+    await updateNodeVersionMetrics(db, second.id, { missing: true, size: 8, mtime: 9 });
+    await updateNodeActiveFile(db, node.id, {
+      path: second.path,
+      origin: second.origin,
+      extension: second.extension,
+      size: 8,
+      mtime: 9,
+      missing: true,
+    });
+
+    const versions = await listNodeVersions(db, project.id);
+    expect(versions.map((version) => [version.id, version.sortOrder])).toEqual([
+      [second.id, 0],
+      [first.id, 1],
+    ]);
+    expect(versions[0]).toMatchObject({
+      versionDate: '2026-12-31',
+      missing: true,
+      size: 8,
+      mtime: 9,
+    });
+    expect((await listNodes(db, project.id))[0]).toMatchObject({
+      name: '逻辑文件',
+      path: '/proj/b.txt',
+      missing: true,
+      size: 8,
+      mtime: 9,
+    });
+
+    await deleteNodeVersion(db, second.id);
+    expect(await listNodeVersions(db, project.id)).toHaveLength(1);
+  });
+
+  it('rejects a second logical node for the same physical file', async () => {
+    const { db, project } = await setup();
+    await insertNode(db, {
+      projectId: project.id,
+      path: '/proj/shared.txt',
+      origin: 'project',
+      name: 'shared.txt',
+      extension: 'txt',
+      size: 1,
+      mtime: 1,
+      x: 0,
+      y: 0,
+    });
+    await expect(
+      insertNode(db, {
+        projectId: project.id,
+        path: '/proj/shared.txt',
+        origin: 'project',
+        name: 'another.txt',
+        extension: 'txt',
+        size: 1,
+        mtime: 1,
+        x: 0,
+        y: 0,
+      }),
+    ).rejects.toThrow();
+  });
 });
 
 describe('schema migrations', () => {
@@ -432,6 +587,38 @@ describe('schema migrations', () => {
         'content',
       ]),
     );
+  });
+
+  it('backfills one version for legacy file nodes and skips text nodes', async () => {
+    const { db, project } = await setup();
+    await db.execute(
+      `INSERT INTO nodes
+         (project_id, node_type, is_text, path, origin, name, extension, size, mtime,
+          x, y, description, content, missing)
+       VALUES ($1, 'file', 0, '/proj/legacy.txt', 'project', 'legacy.txt', 'txt', 4, 5,
+               0, 0, '', '', 0)`,
+      [project.id],
+    );
+    await db.execute(
+      `INSERT INTO nodes
+         (project_id, node_type, is_text, path, origin, name, extension, size, mtime,
+          x, y, description, content, missing)
+       VALUES ($1, 'file', 1, '__parent__:legacy-text', 'project', '文本', '', NULL, NULL,
+               0, 0, '', '', 0)`,
+      [project.id],
+    );
+
+    await migrateNodeVersions(db);
+    await migrateNodeVersions(db);
+    const versions = await listNodeVersions(db, project.id);
+    expect(versions).toEqual([
+      expect.objectContaining({
+        path: '/proj/legacy.txt',
+        name: 'legacy.txt',
+        sortOrder: 0,
+        versionDate: null,
+      }),
+    ]);
   });
 });
 

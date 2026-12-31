@@ -9,6 +9,7 @@ import type {
   NoteRecord,
   NodeRecord,
   NodeType,
+  NodeVersionRecord,
   ProjectRecord,
   ProjectSummary,
 } from '../lib/types';
@@ -45,6 +46,23 @@ interface NodeRow {
   content: string;
   missing: SqlFlag;
   collapsed: SqlFlag;
+}
+
+interface NodeVersionRow {
+  id: number;
+  projectId: number;
+  nodeId: number;
+  path: string;
+  name: string;
+  extension: string;
+  origin: string;
+  size: number | null;
+  mtime: number | null;
+  missing: SqlFlag;
+  versionDate: string | null;
+  sortOrder: number;
+  createdAt: number;
+  updatedAt: number;
 }
 
 interface EdgeRow {
@@ -115,6 +133,25 @@ function mapNode(row: NodeRow): NodeRecord {
     content: row.content ?? '',
     missing: readSqlFlag(row.missing),
     collapsed: readSqlFlag(row.collapsed),
+  };
+}
+
+function mapNodeVersion(row: NodeVersionRow): NodeVersionRecord {
+  return {
+    id: Number(row.id),
+    projectId: Number(row.projectId),
+    nodeId: Number(row.nodeId),
+    path: row.path,
+    name: row.name,
+    extension: row.extension,
+    origin: row.origin === 'external' ? 'external' : 'project',
+    size: row.size === null ? null : Number(row.size),
+    mtime: row.mtime === null ? null : Number(row.mtime),
+    missing: readSqlFlag(row.missing),
+    versionDate: row.versionDate ?? null,
+    sortOrder: Number(row.sortOrder),
+    createdAt: Number(row.createdAt),
+    updatedAt: Number(row.updatedAt),
   };
 }
 
@@ -251,6 +288,7 @@ export async function touchProject(db: SqlDb, id: number, now: number): Promise<
 export async function deleteProject(db: SqlDb, id: number): Promise<void> {
   await db.execute('DELETE FROM note_edges WHERE project_id = $1', [id]);
   await db.execute('DELETE FROM node_notes WHERE project_id = $1', [id]);
+  await db.execute('DELETE FROM node_versions WHERE project_id = $1', [id]);
   await db.execute('DELETE FROM edges WHERE project_id = $1', [id]);
   await db.execute('DELETE FROM nodes WHERE project_id = $1', [id]);
   await db.execute('DELETE FROM projects WHERE id = $1', [id]);
@@ -282,6 +320,10 @@ const NODE_COLUMNS = `id, project_id AS projectId, node_type AS nodeType, path, 
   parent_id AS parentId, parent_label AS parentLabel, name, extension, size, mtime, x, y, width, height,
   description, content, is_text AS isText, missing, collapsed`;
 
+const NODE_VERSION_COLUMNS = `id, project_id AS projectId, node_id AS nodeId, path, name,
+  extension, origin, size, mtime, missing, version_date AS versionDate,
+  sort_order AS sortOrder, created_at AS createdAt, updated_at AS updatedAt`;
+
 export async function getNode(db: SqlDb, id: number): Promise<NodeRecord | null> {
   const rows = await db.select<NodeRow[]>(
     `SELECT ${NODE_COLUMNS} FROM nodes WHERE id = $1`,
@@ -299,6 +341,16 @@ export async function listNodes(db: SqlDb, projectId: number): Promise<NodeRecor
 }
 
 export async function insertNode(db: SqlDb, input: NewNodeInput): Promise<NodeRecord> {
+  const nodeType = input.nodeType ?? 'file';
+  if (nodeType === 'file' && !input.isText) {
+    const existingVersion = await db.select<Array<{ id: number }>>(
+      'SELECT id FROM node_versions WHERE project_id = $1 AND path = $2 LIMIT 1',
+      [input.projectId, input.path],
+    );
+    if (existingVersion.length > 0) {
+      throw new Error('该文件已属于某个文件节点的版本');
+    }
+  }
   const result = await db.execute(
     `INSERT INTO nodes
        (project_id, node_type, is_text, path, origin, parent_id, name, extension, size, mtime,
@@ -306,7 +358,7 @@ export async function insertNode(db: SqlDb, input: NewNodeInput): Promise<NodeRe
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
     [
       input.projectId,
-      input.nodeType ?? 'file',
+      nodeType,
       writeSqlFlag(input.isText),
       input.path,
       input.origin,
@@ -326,7 +378,180 @@ export async function insertNode(db: SqlDb, input: NewNodeInput): Promise<NodeRe
   );
   const node = await getNode(db, Number(result.lastInsertId));
   if (!node) throw new Error('创建节点失败');
+  if (node.nodeType === 'file' && !node.isText) {
+    await insertNodeVersion(db, {
+      projectId: node.projectId,
+      nodeId: node.id,
+      path: node.path,
+      name: node.name,
+      extension: node.extension,
+      origin: node.origin,
+      size: node.size,
+      mtime: node.mtime,
+      missing: node.missing,
+      sortOrder: 0,
+    });
+  }
   return node;
+}
+
+export interface NewNodeVersionInput {
+  projectId: number;
+  nodeId: number;
+  path: string;
+  name: string;
+  extension: string;
+  origin: FileOrigin;
+  size: number | null;
+  mtime: number | null;
+  missing?: boolean;
+  versionDate?: string | null;
+  sortOrder?: number;
+  createdAt?: number;
+}
+
+export async function listNodeVersions(
+  db: SqlDb,
+  projectId: number,
+): Promise<NodeVersionRecord[]> {
+  const rows = await db.select<NodeVersionRow[]>(
+    `SELECT ${NODE_VERSION_COLUMNS}
+     FROM node_versions
+     WHERE project_id = $1
+     ORDER BY node_id, sort_order, id`,
+    [projectId],
+  );
+  return rows.map(mapNodeVersion);
+}
+
+export async function getNodeVersion(
+  db: SqlDb,
+  id: number,
+): Promise<NodeVersionRecord | null> {
+  const rows = await db.select<NodeVersionRow[]>(
+    `SELECT ${NODE_VERSION_COLUMNS} FROM node_versions WHERE id = $1`,
+    [id],
+  );
+  return rows[0] ? mapNodeVersion(rows[0]) : null;
+}
+
+export async function findNodeVersionByPath(
+  db: SqlDb,
+  projectId: number,
+  path: string,
+): Promise<NodeVersionRecord | null> {
+  const rows = await db.select<NodeVersionRow[]>(
+    `SELECT ${NODE_VERSION_COLUMNS}
+     FROM node_versions
+     WHERE project_id = $1 AND path = $2
+     LIMIT 1`,
+    [projectId, path],
+  );
+  return rows[0] ? mapNodeVersion(rows[0]) : null;
+}
+
+export async function insertNodeVersion(
+  db: SqlDb,
+  input: NewNodeVersionInput,
+): Promise<NodeVersionRecord> {
+  let sortOrder = input.sortOrder;
+  if (sortOrder === undefined) {
+    const rows = await db.select<Array<{ nextOrder: number | null }>>(
+      'SELECT MAX(sort_order) + 1 AS nextOrder FROM node_versions WHERE node_id = $1',
+      [input.nodeId],
+    );
+    sortOrder = rows[0]?.nextOrder === null ? 0 : Number(rows[0]?.nextOrder ?? 0);
+  }
+  const now = input.createdAt ?? Date.now();
+  const result = await db.execute(
+    `INSERT INTO node_versions
+       (project_id, node_id, path, name, extension, origin, size, mtime, missing,
+        version_date, sort_order, created_at, updated_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+    [
+      input.projectId,
+      input.nodeId,
+      input.path,
+      input.name,
+      input.extension,
+      input.origin,
+      input.size,
+      input.mtime,
+      writeSqlFlag(input.missing),
+      input.versionDate ?? null,
+      sortOrder,
+      now,
+      now,
+    ],
+  );
+  const version = await getNodeVersion(db, Number(result.lastInsertId));
+  if (!version) throw new Error('创建文件版本失败');
+  return version;
+}
+
+export async function updateNodeVersionMetrics(
+  db: SqlDb,
+  id: number,
+  metrics: { missing: boolean; size: number | null; mtime: number | null },
+): Promise<void> {
+  await db.execute(
+    'UPDATE node_versions SET missing = $1, size = $2, mtime = $3, updated_at = $4 WHERE id = $5',
+    [writeSqlFlag(metrics.missing), metrics.size, metrics.mtime, Date.now(), id],
+  );
+}
+
+export async function updateNodeVersionDate(
+  db: SqlDb,
+  id: number,
+  versionDate: string | null,
+): Promise<void> {
+  await db.execute('UPDATE node_versions SET version_date = $1, updated_at = $2 WHERE id = $3', [
+    versionDate,
+    Date.now(),
+    id,
+  ]);
+}
+
+export async function updateNodeVersionOrders(
+  db: SqlDb,
+  nodeId: number,
+  orderedIds: number[],
+): Promise<void> {
+  const now = Date.now();
+  for (const [index, id] of orderedIds.entries()) {
+    await db.execute(
+      'UPDATE node_versions SET sort_order = $1, updated_at = $2 WHERE id = $3 AND node_id = $4',
+      [index, now, id, nodeId],
+    );
+  }
+}
+
+export async function deleteNodeVersion(db: SqlDb, id: number): Promise<void> {
+  await db.execute('DELETE FROM node_versions WHERE id = $1', [id]);
+}
+
+export async function updateNodeActiveFile(
+  db: SqlDb,
+  nodeId: number,
+  version: Pick<
+    NodeVersionRecord,
+    'path' | 'origin' | 'extension' | 'size' | 'mtime' | 'missing'
+  >,
+): Promise<void> {
+  await db.execute(
+    `UPDATE nodes
+     SET path = $1, origin = $2, extension = $3, size = $4, mtime = $5, missing = $6
+     WHERE id = $7`,
+    [
+      version.path,
+      version.origin,
+      version.extension,
+      version.size,
+      version.mtime,
+      writeSqlFlag(version.missing),
+      nodeId,
+    ],
+  );
 }
 
 export async function updateNodePosition(
@@ -420,6 +645,7 @@ export async function deleteNode(db: SqlDb, id: number): Promise<void> {
     [id, id, id, id],
   );
   await db.execute('DELETE FROM node_notes WHERE node_id = $1', [id]);
+  await db.execute('DELETE FROM node_versions WHERE node_id = $1', [id]);
   await db.execute(
     "UPDATE nodes SET parent_id = NULL, parent_label = '' WHERE parent_id = $1",
     [id],

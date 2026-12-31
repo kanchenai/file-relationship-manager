@@ -3,6 +3,7 @@ import { SCHEMA_STATEMENTS, nodeColumnMigrationStatements } from './schema';
 import { migrateBooleanFlags } from './booleanFlagMigration';
 import { migrateLegacyContainers } from './legacyContainerMigration';
 import { migrateNoteCanvasSchema } from './noteMigration';
+import { migrateNodeVersions } from './nodeVersionMigration';
 import {
   migrateDetachedTextSources,
   migrateTextNodeContent,
@@ -31,6 +32,7 @@ export function openDatabase(): Promise<SqlDb> {
       await migrateNoteCanvasSchema(db);
       await migrateTextNodeContent(db);
       await migrateDetachedTextSources(db);
+      await migrateNodeVersions(db);
       await db.execute(
         'CREATE INDEX IF NOT EXISTS idx_node_notes_project_id ON node_notes(project_id)',
       );

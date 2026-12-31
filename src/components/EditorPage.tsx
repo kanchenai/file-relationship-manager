@@ -36,16 +36,20 @@ import {
   deleteEdge,
   deleteNode,
   deleteNodeNote,
+  deleteNodeVersion,
   deleteNoteEdge,
+  findNodeVersionByPath,
   getProject,
   insertEdge,
   insertNode,
   insertNodeNote,
   insertNoteEdge,
+  insertNodeVersion,
   listEdges,
   listNoteEdges,
   listNodes,
   listNotes,
+  listNodeVersions,
   renameProject,
   touchProject,
   updateEdgeLabel as persistEdgeLabel,
@@ -60,15 +64,23 @@ import {
   updateNodeMetrics,
   updateNodeName as persistNodeName,
   updateNodeNote,
+  updateNodeActiveFile,
   updateNodeParentId,
   updateNodeParentLabel,
   updateNodePosition,
+  updateNodeVersionDate,
+  updateNodeVersionMetrics,
+  updateNodeVersionOrders,
   updateNodeWidth,
 } from '../db/repositories';
 import type { SqlDb } from '../db/types';
 import { edgePairKey } from '../lib/edges';
 import { buildFileTree, filterTree } from '../lib/fileTree';
-import { isImageExtension, isTextFileExtension } from '../lib/fileKind';
+import {
+  fileKindFromExtension,
+  isImageExtension,
+  isTextFileExtension,
+} from '../lib/fileKind';
 import {
   toFlowEdge,
   toFlowNode,
@@ -116,9 +128,19 @@ import {
   targetHandleForSource,
   type ConnectionHandleSide,
 } from '../lib/placement';
-import { computeRefreshPatches } from '../lib/refresh';
+import {
+  computeNodeVersionRefreshPatches,
+  computeRefreshPatches,
+} from '../lib/refresh';
 import { defaultsToOwnership, getOwnershipCandidates } from '../lib/relationships';
 import { nodeMatchesQuery } from '../lib/search';
+import {
+  compareNodeVersions,
+  isSameFileKind,
+  isValidVersionDate,
+  sortNodeVersions,
+  versionsForNode,
+} from '../lib/versions';
 import {
   getSnapResult,
   SNAP_THRESHOLD_PX,
@@ -131,6 +153,7 @@ import type {
   NoteEdgeRecord,
   NoteRecord,
   NodeRecord,
+  NodeVersionRecord,
   PathStat,
   ProjectRecord,
   ScanEntry,
@@ -172,6 +195,7 @@ interface AddDialogState {
   /** Drop point in flow coordinates; added nodes land here. */
   anchor: XYPosition;
   connection: ConnectionDraftState | null;
+  versionNodeId: number | null;
 }
 
 interface ArrangeNetwork {
@@ -274,6 +298,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const edgesRef = useRef<LinkFlowEdge[]>([]);
   const noteEdgesRef = useRef<NoteEdgeRecord[]>([]);
   const notesRef = useRef<NoteRecord[]>([]);
+  const versionsRef = useRef<NodeVersionRecord[]>([]);
   const canvasAreaRef = useRef<HTMLDivElement>(null);
   const searchCursorRef = useRef(-1);
   const renameCancelledRef = useRef(false);
@@ -292,6 +317,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const [edges, setEdges] = useState<LinkFlowEdge[]>([]);
   const [noteEdges, setNoteEdges] = useState<NoteEdgeRecord[]>([]);
   const [notes, setNotes] = useState<NoteRecord[]>([]);
+  const [versions, setVersions] = useState<NodeVersionRecord[]>([]);
   const [noteMeasurements, setNoteMeasurements] = useState<
     Map<number, { width: number; height: number }>
   >(() => new Map());
@@ -498,6 +524,30 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     [notes, selectedPreviewNode],
   );
 
+  const selectedPreviewVersions = useMemo(
+    () =>
+      selectedPreviewNode
+        ? versionsForNode(versions, Number(selectedPreviewNode.id))
+        : [],
+    [versions, selectedPreviewNode],
+  );
+
+  const versionDialogProjectFiles = useMemo(() => {
+    if (addDialog?.versionNodeId === null || addDialog?.versionNodeId === undefined) {
+      return projectFiles;
+    }
+    const node = nodeById.get(addDialog.versionNodeId);
+    const record = node?.data.record;
+    if (!record || record.nodeType !== 'file' || record.isText) return [];
+    const kind = fileKindFromExtension(record.extension);
+    const knownPaths = new Set(versions.map((version) => version.path));
+    return projectFiles.filter(
+      (file) =>
+        fileKindFromExtension(extensionOf(file.path)) === kind &&
+        !knownPaths.has(file.path),
+    );
+  }, [addDialog?.versionNodeId, nodeById, projectFiles, versions]);
+
   useEffect(() => {
     setSelectedNoteIds((previous) => {
       if (previous.size === 0) return previous;
@@ -642,6 +692,10 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   useEffect(() => {
     notesRef.current = notes;
   }, [notes]);
+
+  useEffect(() => {
+    versionsRef.current = versions;
+  }, [versions]);
 
   useEffect(() => {
     searchCursorRef.current = -1;
@@ -970,14 +1024,31 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     setScanError(errorMessage);
 
     const currentNodes = nodesRef.current;
-    const pathsToStat = currentNodes
-      .filter(
-        (node) =>
-          node.data.record.nodeType === 'file' &&
-          !node.data.record.isText &&
-          (node.data.record.origin === 'external' || entries === null),
-      )
-      .map((node) => node.data.record.path);
+    const currentVersions = versionsRef.current;
+    const versionedNodeIds = new Set(currentVersions.map((version) => version.nodeId));
+    const nodesWithoutVersions = currentNodes.filter(
+      (node) =>
+        node.data.record.nodeType === 'file' &&
+        !node.data.record.isText &&
+        !versionedNodeIds.has(node.data.record.id),
+    );
+    const pathsToStat = Array.from(
+      new Set([
+        ...currentVersions
+          .filter(
+            (version) =>
+              (version.origin === 'external' || entries === null) &&
+              version.path,
+          )
+          .map((version) => version.path),
+        ...nodesWithoutVersions
+          .filter(
+            (node) =>
+              node.data.record.origin === 'external' || entries === null,
+          )
+          .map((node) => node.data.record.path),
+      ]),
+    );
 
     let stats: PathStat[] = [];
     if (pathsToStat.length > 0) {
@@ -988,12 +1059,60 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       }
     }
 
-    const records = currentNodes.map((node) => node.data.record);
-    const patches = computeRefreshPatches(records, entries, stats);
-    const patchById = new Map(patches.map((patch) => [patch.id, patch]));
-    const recordById = new Map(records.map((record) => [record.id, record]));
-    const changed = patches.filter((patch) => {
-      const record = recordById.get(patch.id);
+    const versionPatches = computeNodeVersionRefreshPatches(
+      currentVersions,
+      entries,
+      stats,
+    );
+    const versionById = new Map(currentVersions.map((version) => [version.id, version]));
+    const changedVersions = versionPatches.filter((patch) => {
+      const version = versionById.get(patch.id);
+      return (
+        version &&
+        (version.missing !== patch.missing ||
+          version.size !== patch.size ||
+          version.mtime !== patch.mtime)
+      );
+    });
+
+    for (const patch of changedVersions) {
+      try {
+        await updateNodeVersionMetrics(db, patch.id, patch);
+      } catch (error) {
+        toast.push(`更新版本状态失败：${String(error)}`, 'error');
+      }
+    }
+    const versionPatchById = new Map(versionPatches.map((patch) => [patch.id, patch]));
+    const nextVersions = currentVersions.map((version) => {
+      const patch = versionPatchById.get(version.id);
+      if (
+        !patch ||
+        (version.missing === patch.missing &&
+          version.size === patch.size &&
+          version.mtime === patch.mtime)
+      ) {
+        return version;
+      }
+      return {
+        ...version,
+        missing: patch.missing,
+        size: patch.size,
+        mtime: patch.mtime,
+      };
+    });
+    commitVersions(nextVersions);
+    let nextNodes = syncNodesToLatestVersions(nextVersions);
+
+    // Fallback for old or externally created file nodes that predate the
+    // version backfill and therefore have no version rows yet.
+    const fallbackRecords = nodesWithoutVersions.map((node) => node.data.record);
+    const fallbackPatches = computeRefreshPatches(fallbackRecords, entries, stats);
+    const fallbackById = new Map(fallbackPatches.map((patch) => [patch.id, patch]));
+    const fallbackRecordById = new Map(
+      fallbackRecords.map((record) => [record.id, record]),
+    );
+    const changedFallback = fallbackPatches.filter((patch) => {
+      const record = fallbackRecordById.get(patch.id);
       return (
         record &&
         (record.missing !== patch.missing ||
@@ -1001,13 +1120,32 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           record.mtime !== patch.mtime)
       );
     });
-
-    for (const patch of changed) {
+    for (const patch of changedFallback) {
       try {
         await updateNodeMetrics(db, patch.id, patch);
       } catch (error) {
         toast.push(`更新节点状态失败：${String(error)}`, 'error');
       }
+    }
+    if (changedFallback.length > 0) {
+      nextNodes = nextNodes.map((node) => {
+        const patch = fallbackById.get(node.data.record.id);
+        if (!patch) return node;
+        const record = node.data.record;
+        return {
+          ...node,
+          data: {
+            record: {
+              ...record,
+              missing: patch.missing,
+              size: patch.size,
+              mtime: patch.mtime,
+            },
+          },
+        };
+      });
+      nodesRef.current = nextNodes;
+      setNodes(nextNodes);
     }
 
     if (!silent) {
@@ -1017,32 +1155,6 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         // A stale timestamp is not worth interrupting the user for.
       }
     }
-
-    const nextNodes = currentNodes.map((node) => {
-      const patch = patchById.get(node.data.record.id);
-      if (!patch) return node;
-      const record = node.data.record;
-      if (
-        record.missing === patch.missing &&
-        record.size === patch.size &&
-        record.mtime === patch.mtime
-      ) {
-        return node;
-      }
-      return {
-        ...node,
-        data: {
-          record: {
-            ...record,
-            missing: patch.missing,
-            size: patch.size,
-            mtime: patch.mtime,
-          },
-        },
-      };
-    });
-    nodesRef.current = nextNodes;
-    setNodes(nextNodes);
 
     if (!silent) {
       setRefreshing(false);
@@ -1070,12 +1182,14 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           return;
         }
 
-        const [storedNodes, storedEdges, storedNotes, storedNoteEdges] = await Promise.all([
-          listNodes(db, projectId),
-          listEdges(db, projectId),
-          listNotes(db, projectId),
-          listNoteEdges(db, projectId),
-        ]);
+        const [storedNodes, storedEdges, storedNotes, storedNoteEdges, storedVersions] =
+          await Promise.all([
+            listNodes(db, projectId),
+            listEdges(db, projectId),
+            listNotes(db, projectId),
+            listNoteEdges(db, projectId),
+            listNodeVersions(db, projectId),
+          ]);
 
         if (cancelled) return;
 
@@ -1093,6 +1207,9 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         setNoteEdges(storedNoteEdges);
         notesRef.current = storedNotes;
         setNotes(storedNotes);
+        versionsRef.current = storedVersions;
+        setVersions(storedVersions);
+        syncNodesToLatestVersions(storedVersions);
 
         await refresh(true);
         if (!cancelled) setLoading(false);
@@ -1402,6 +1519,249 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     setNoteEdges(next);
   }
 
+  function commitVersions(next: NodeVersionRecord[]) {
+    versionsRef.current = next;
+    setVersions(next);
+  }
+
+  function syncNodesToLatestVersions(
+    nextVersions: NodeVersionRecord[] = versionsRef.current,
+  ): FileFlowNode[] {
+    const latestByNode = new Map<number, NodeVersionRecord>();
+    for (const version of nextVersions) {
+      const current = latestByNode.get(version.nodeId);
+      if (!current || compareNodeVersions(version, current) > 0) {
+        latestByNode.set(version.nodeId, version);
+      }
+    }
+
+    const changed: { node: FileFlowNode; version: NodeVersionRecord }[] = [];
+    const nextNodes = nodesRef.current.map((node) => {
+      const record = node.data.record;
+      if (record.nodeType !== 'file' || record.isText) return node;
+      const version = latestByNode.get(record.id);
+      if (!version) return node;
+      if (
+        record.path === version.path &&
+        record.origin === version.origin &&
+        record.extension === version.extension &&
+        record.size === version.size &&
+        record.mtime === version.mtime &&
+        record.missing === version.missing
+      ) {
+        return node;
+      }
+      const updated: FileFlowNode = {
+        ...node,
+        data: {
+          record: {
+            ...record,
+            path: version.path,
+            origin: version.origin,
+            extension: version.extension,
+            size: version.size,
+            mtime: version.mtime,
+            missing: version.missing,
+          },
+        },
+      };
+      changed.push({ node: updated, version });
+      return updated;
+    });
+
+    if (changed.length > 0) {
+      nodesRef.current = nextNodes;
+      setNodes(nextNodes);
+      const db = dbRef.current;
+      if (db) {
+        for (const item of changed) {
+          void updateNodeActiveFile(db, Number(item.node.id), item.version).catch(
+            (error: unknown) => {
+              toast.push(`保存最新版本状态失败：${String(error)}`, 'error');
+            },
+          );
+        }
+      }
+    }
+    return nextNodes;
+  }
+
+  async function addNodeVersion(nodeId: number, path: string) {
+    const db = dbRef.current;
+    const currentProject = projectRef.current;
+    const node = nodesRef.current.find((item) => item.data.record.id === nodeId);
+    if (!db || !currentProject || !node) return;
+    const record = node.data.record;
+    if (record.nodeType !== 'file' || record.isText) {
+      toast.push('只有文件节点可以添加版本', 'error');
+      return;
+    }
+    const extension = extensionOf(path);
+    if (!isSameFileKind(record.extension, extension)) {
+      toast.push('只能关联同一文件类型的版本', 'error');
+      return;
+    }
+
+    try {
+      const existing = await findNodeVersionByPath(db, currentProject.id, path);
+      if (existing) {
+        if (existing.nodeId === nodeId) {
+          toast.push('该文件已经是这个节点的一个版本');
+        } else {
+          const owner = nodesRef.current.find(
+            (item) => item.data.record.id === existing.nodeId,
+          )?.data.record;
+          toast.push(`该文件已属于「${owner?.name ?? '其他文件节点'}」的版本`, 'error');
+        }
+        return;
+      }
+
+      const stats = await invoke<PathStat[]>('stat_paths', { paths: [path] });
+      const stat = stats[0];
+      if (stat?.isDir) {
+        toast.push('版本只能是文件，不能是文件夹', 'error');
+        return;
+      }
+      const origin = isPathInside(currentProject.rootPath, path) ? 'project' : 'external';
+      const version = await insertNodeVersion(db, {
+        projectId: currentProject.id,
+        nodeId,
+        path,
+        name: basename(path),
+        extension,
+        origin,
+        size: stat?.size ?? null,
+        mtime: stat?.mtime ?? null,
+        missing: !stat?.exists,
+        versionDate: null,
+      });
+      const nextVersions = sortNodeVersions([...versionsRef.current, version]);
+      commitVersions(nextVersions);
+      syncNodesToLatestVersions(nextVersions);
+      toast.push(`已添加版本：${version.name}`);
+      void touchProject(db, currentProject.id, Date.now());
+    } catch (error) {
+      toast.push(`添加版本失败：${String(error)}`, 'error');
+    }
+  }
+
+  async function moveNodeVersion(versionId: number, direction: -1 | 1) {
+    const db = dbRef.current;
+    const version = versionsRef.current.find((item) => item.id === versionId);
+    if (!db || !version) return;
+    const versions = versionsForNode(versionsRef.current, version.nodeId);
+    const index = versions.findIndex((item) => item.id === versionId);
+    const targetIndex = index + direction;
+    if (index < 0 || targetIndex < 0 || targetIndex >= versions.length) return;
+    const reordered = [...versions];
+    [reordered[index], reordered[targetIndex]] = [reordered[targetIndex], reordered[index]];
+    const sortOrderById = new Map(
+      reordered.map((item, order) => [item.id, order] as const),
+    );
+    const nextVersions = versionsRef.current.map((item) =>
+      sortOrderById.has(item.id)
+        ? { ...item, sortOrder: sortOrderById.get(item.id) ?? item.sortOrder }
+        : item,
+    );
+    try {
+      await updateNodeVersionOrders(
+        db,
+        version.nodeId,
+        reordered.map((item) => item.id),
+      );
+      commitVersions(nextVersions);
+      syncNodesToLatestVersions(nextVersions);
+      if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
+    } catch (error) {
+      toast.push(`调整版本顺序失败：${String(error)}`, 'error');
+    }
+  }
+
+  async function removeNodeVersion(versionId: number) {
+    const db = dbRef.current;
+    const version = versionsRef.current.find((item) => item.id === versionId);
+    if (!db || !version) return;
+    const versions = versionsForNode(versionsRef.current, version.nodeId);
+    if (versions.length <= 1) {
+      toast.push('至少保留一个版本；移除整个节点请使用节点右键的「移除」');
+      return;
+    }
+    const remaining = versions
+      .filter((item) => item.id !== versionId)
+      .map((item, order) => ({ ...item, sortOrder: order }));
+    const sortOrderById = new Map(
+      remaining.map((item) => [item.id, item.sortOrder] as const),
+    );
+    const nextVersions = versionsRef.current
+      .filter((item) => item.id !== versionId)
+      .map((item) =>
+        sortOrderById.has(item.id)
+          ? { ...item, sortOrder: sortOrderById.get(item.id) ?? item.sortOrder }
+          : item,
+      );
+    try {
+      await deleteNodeVersion(db, versionId);
+      await updateNodeVersionOrders(
+        db,
+        version.nodeId,
+        remaining.map((item) => item.id),
+      );
+      commitVersions(nextVersions);
+      syncNodesToLatestVersions(nextVersions);
+      if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
+    } catch (error) {
+      toast.push(`移除版本失败：${String(error)}`, 'error');
+    }
+  }
+
+  async function changeNodeVersionDate(versionId: number, rawDate: string) {
+    const db = dbRef.current;
+    const version = versionsRef.current.find((item) => item.id === versionId);
+    if (!db || !version) return;
+    const versionDate = rawDate.trim() || null;
+    if (versionDate !== null && !isValidVersionDate(versionDate)) return;
+    try {
+      await updateNodeVersionDate(db, versionId, versionDate);
+      commitVersions(
+        versionsRef.current.map((item) =>
+          item.id === versionId ? { ...item, versionDate } : item,
+        ),
+      );
+      if (projectRef.current) void touchProject(db, projectRef.current.id, Date.now());
+    } catch (error) {
+      toast.push(`保存版本日期失败：${String(error)}`, 'error');
+    }
+  }
+
+  async function previewNodeVersion(versionId: number) {
+    const version = versionsRef.current.find((item) => item.id === versionId);
+    if (!version) return;
+    if (version.missing) {
+      toast.push('版本文件缺失，无法查看', 'error');
+      return;
+    }
+    if (isImageExtension(version.extension)) {
+      try {
+        const src = await invoke<string>('image_data_url', {
+          path: version.path,
+          size: 1600,
+        });
+        setLightbox({ src, name: version.name });
+      } catch (error) {
+        toast.push(`图片版本预览失败：${String(error)}`, 'error');
+      }
+      return;
+    }
+    try {
+      const usedQuickLook = await invoke<boolean>('preview_file', {
+        path: version.path,
+      });
+      if (!usedQuickLook) await invoke('open_path', { path: version.path });
+    } catch (error) {
+      toast.push(`无法查看版本文件：${String(error)}`, 'error');
+    }
+  }
+
   function openNoteEditor(nodeId: string | null, noteId?: number) {
     if (noteId === undefined) {
       if (!nodeId || !nodesRef.current.some((item) => item.id === nodeId)) return;
@@ -1708,7 +2068,10 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     const currentProject = projectRef.current;
     if (!db || !currentProject || paths.length === 0) return [];
 
-    const existing = new Set(nodesRef.current.map((node) => node.data.record.path));
+    const existing = new Set([
+      ...nodesRef.current.map((node) => node.data.record.path),
+      ...versionsRef.current.map((version) => version.path),
+    ]);
     const unique = paths.filter(
       (path, index) => paths.indexOf(path) === index && !existing.has(path),
     );
@@ -1845,9 +2208,13 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     const layout = layoutFolderTree(tree);
     const existingByPath = new Map<string, NodeRecord>();
     for (const node of nodesRef.current) existingByPath.set(node.data.record.path, node.data.record);
+    const versionPaths = new Set(
+      versionsRef.current.map((version) => version.path),
+    );
 
     const missingCount = layout.nodes.filter(
-      (placed) => !existingByPath.has(placed.path),
+      (placed) =>
+        !existingByPath.has(placed.path) && !versionPaths.has(placed.path),
     ).length;
     if (missingCount > LARGE_EXPANSION_THRESHOLD) {
       const proceed = await confirm(
@@ -1948,6 +2315,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
         }
         continue;
       }
+      if (versionPaths.has(placed.path)) continue;
 
       const origin = isPathInside(currentProject.rootPath, placed.path) ? 'project' : 'external';
       try {
@@ -2919,6 +3287,16 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     if (noteOwnerPickerNoteId !== null && deletedNoteIds.has(noteOwnerPickerNoteId)) {
       setNoteOwnerPickerNoteId(null);
     }
+    commitVersions(
+      versionsRef.current.filter((version) => !deleteIds.has(version.nodeId)),
+    );
+    if (
+      addDialog?.versionNodeId !== null &&
+      addDialog?.versionNodeId !== undefined &&
+      deleteIds.has(addDialog.versionNodeId)
+    ) {
+      setAddDialog(null);
+    }
 
     for (const id of deleteIds) {
       try {
@@ -3501,7 +3879,23 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   ) {
     setMenu(null);
     setConnectionMenu(null);
-    setAddDialog({ tab, anchor: dropPoint ?? viewportCenterFlow(), connection });
+    setAddDialog({
+      tab,
+      anchor: dropPoint ?? viewportCenterFlow(),
+      connection,
+      versionNodeId: null,
+    });
+  }
+
+  function openVersionDialog(nodeId: string) {
+    setMenu(null);
+    setConnectionMenu(null);
+    setAddDialog({
+      tab: 'project',
+      anchor: viewportCenterFlow(),
+      connection: null,
+      versionNodeId: Number(nodeId),
+    });
   }
 
   function goToNextMatch() {
@@ -4124,6 +4518,16 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
               edges={edges}
               noteEdges={noteEdges}
               notes={selectedPreviewNotes}
+              versions={selectedPreviewVersions}
+              onAddVersion={() => openVersionDialog(selectedPreviewNode.id)}
+              onPreviewVersion={(versionId) => void previewNodeVersion(versionId)}
+              onMoveVersion={(versionId, direction) =>
+                void moveNodeVersion(versionId, direction)
+              }
+              onRemoveVersion={(versionId) => void removeNodeVersion(versionId)}
+              onUpdateVersionDate={(versionId, date) =>
+                void changeNodeVersionDate(versionId, date)
+              }
             />
           )}
         </div>
@@ -4223,15 +4627,30 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
 
         {addDialog && (
           <AddFilesDialog
-            projectFiles={projectFiles}
+            projectFiles={
+              addDialog.versionNodeId !== null
+                ? versionDialogProjectFiles
+                : projectFiles
+            }
             initialTab={addDialog.tab}
+            title={addDialog.versionNodeId !== null ? '添加文件版本' : undefined}
+            single={addDialog.versionNodeId !== null}
+            confirmLabel={addDialog.versionNodeId !== null ? '添加版本' : undefined}
             onClose={() => setAddDialog(null)}
-            onAddProjectFiles={(paths) =>
-              void addPaths(paths, addDialog.anchor, false, addDialog.connection)
-            }
-            onAddExternalFiles={(paths) =>
-              void addPaths(paths, addDialog.anchor, false, addDialog.connection)
-            }
+            onAddProjectFiles={(paths) => {
+              if (addDialog.versionNodeId !== null) {
+                void addNodeVersion(addDialog.versionNodeId, paths[0]);
+              } else {
+                void addPaths(paths, addDialog.anchor, false, addDialog.connection);
+              }
+            }}
+            onAddExternalFiles={(paths) => {
+              if (addDialog.versionNodeId !== null) {
+                void addNodeVersion(addDialog.versionNodeId, paths[0]);
+              } else {
+                void addPaths(paths, addDialog.anchor, false, addDialog.connection);
+              }
+            }}
           />
         )}
 
