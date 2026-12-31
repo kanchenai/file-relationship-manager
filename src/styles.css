@@ -65,6 +65,13 @@ body {
   box-shadow: inset 0 -1px 0 var(--border);
 }
 
+/* Blueprint applies a global focus outline; keep it for keyboard navigation
+   but do not draw it for pointer clicks, where hover/selected styles already
+   provide feedback. */
+:focus:not(:focus-visible) {
+  outline: none;
+}
+
 button,
 input,
 textarea {
