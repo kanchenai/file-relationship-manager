@@ -5,6 +5,7 @@ import { useAutoFocusInput } from '../hooks/useAutoFocusInput';
 import { useImageDataUrl } from '../hooks/useImageDataUrl';
 import type { FileFlowNode } from '../lib/flow';
 import { isImageExtension } from '../lib/fileKind';
+import { gitStatusBadge, gitStatusLabel } from '../lib/git';
 import { FILE_NODE_WIDTH } from '../lib/layout';
 import { nodeMatchesQuery } from '../lib/search';
 import { useBoard } from './BoardContext';
@@ -14,6 +15,7 @@ export function FileNode({ id, data, selected }: NodeProps<FileFlowNode>) {
   const board = useBoard();
   const { getZoom } = useReactFlow();
   const record = data.record;
+  const gitCode = board.gitChanges[record.path];
   const isImage = isImageExtension(record.extension);
   const containerRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
@@ -193,6 +195,15 @@ export function FileNode({ id, data, selected }: NodeProps<FileFlowNode>) {
             )}
             {record.origin === 'external' && (
               <span className="file-node-badge external">外部</span>
+            )}
+            {gitCode && (
+              <span
+                className="file-node-git"
+                title={`Git：${gitStatusLabel(gitCode)}`}
+                aria-label={`Git：${gitStatusLabel(gitCode)}`}
+              >
+                {gitStatusBadge(gitCode)}
+              </span>
             )}
           </div>
         </div>

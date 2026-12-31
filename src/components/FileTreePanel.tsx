@@ -1,12 +1,15 @@
 import { ChevronDown, ChevronLeft, ChevronRight, Folder, FolderOpen } from 'lucide-react';
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { extensionOf } from '../lib/paths';
+import { isPathInside } from '../lib/paths';
 import type { TreeNode } from '../lib/types';
+import { gitStatusBadge, gitStatusLabel } from '../lib/git';
 import { FileKindIcon } from './FileKindIcon';
 
 interface FileTreePanelProps {
   tree: TreeNode[];
   forceExpanded?: boolean;
+  gitChanges?: Record<string, string>;
   onCollapsedChange?(collapsed: boolean): void;
   onItemDragStart(
     path: string,
@@ -20,6 +23,7 @@ interface TreeItemProps {
   depth: number;
   expanded: Set<string>;
   forceExpanded: boolean;
+  gitChanges?: Record<string, string>;
   onToggle(path: string): void;
   onItemDragStart(
     path: string,
@@ -33,6 +37,7 @@ function TreeItem({
   depth,
   expanded,
   forceExpanded,
+  gitChanges,
   onToggle,
   onItemDragStart,
 }: TreeItemProps) {
@@ -40,6 +45,12 @@ function TreeItem({
 
   if (node.isDir) {
     const open = forceExpanded || expanded.has(node.path);
+    const hasGitChanges = gitChanges
+      ? Object.keys(gitChanges).some(
+          (changedPath) =>
+            changedPath !== node.path && isPathInside(node.path, changedPath),
+        )
+      : false;
     return (
       <li>
         <div
@@ -71,6 +82,7 @@ function TreeItem({
           {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           {open ? <FolderOpen size={15} /> : <Folder size={15} />}
           <span className="tree-name">{node.name}</span>
+          {hasGitChanges && <span className="tree-git-dot" title="目录内有改动" />}
         </div>
         {open && node.children.length > 0 && (
           <ul>
@@ -81,6 +93,7 @@ function TreeItem({
                 depth={depth + 1}
                 expanded={expanded}
                 forceExpanded={forceExpanded}
+                gitChanges={gitChanges}
                 onToggle={onToggle}
                 onItemDragStart={onItemDragStart}
               />
@@ -101,6 +114,15 @@ function TreeItem({
       >
         <FileKindIcon extension={extensionOf(node.path)} size={15} />
         <span className="tree-name">{node.name}</span>
+        {gitChanges?.[node.path] && (
+          <span
+            className="tree-git-status"
+            title={`Git：${gitStatusLabel(gitChanges[node.path])}`}
+            aria-label={`Git：${gitStatusLabel(gitChanges[node.path])}`}
+          >
+            {gitStatusBadge(gitChanges[node.path])}
+          </span>
+        )}
       </div>
     </li>
   );
@@ -109,6 +131,7 @@ function TreeItem({
 export function FileTreePanel({
   tree,
   forceExpanded = false,
+  gitChanges,
   onCollapsedChange,
   onItemDragStart,
 }: FileTreePanelProps) {
@@ -170,6 +193,7 @@ export function FileTreePanel({
                 depth={0}
                 expanded={expanded}
                 forceExpanded={forceExpanded}
+                gitChanges={gitChanges}
                 onToggle={toggle}
                 onItemDragStart={onItemDragStart}
               />

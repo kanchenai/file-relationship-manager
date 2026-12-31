@@ -14,6 +14,7 @@ import {
   ArrowLeft,
   Box,
   CircleAlert,
+  Copy,
   ExternalLink,
   FileSearch,
   FileText,
@@ -27,6 +28,7 @@ import {
   RefreshCw,
   Search,
   StickyNote,
+  Terminal,
   Trash2,
   Unlink,
   X,
@@ -76,11 +78,13 @@ import {
 } from '../db/repositories';
 import type { SqlDb } from '../db/types';
 import { edgePairKey } from '../lib/edges';
+import type { GitStatus } from '../lib/git';
 import { buildFileTree, filterTree } from '../lib/fileTree';
 import {
   fileKindFromExtension,
   isImageExtension,
   isTextFileExtension,
+  isTextPreviewExtension,
 } from '../lib/fileKind';
 import {
   toFlowEdge,
@@ -119,7 +123,11 @@ import {
   PARENT_NODE_HEIGHT_ESTIMATE,
   TEXT_CONTENT_NODE_HEIGHT_ESTIMATE,
 } from '../lib/layout';
-import { isFileLikeNode, SYNTHETIC_NODE_PATH_PREFIX } from '../lib/nodeKind';
+import {
+  isFileLikeNode,
+  isSyntheticNodePath,
+  SYNTHETIC_NODE_PATH_PREFIX,
+} from '../lib/nodeKind';
 import { computeNotePositions, NOTE_HEIGHT_ESTIMATE } from '../lib/noteLayout';
 import { noteEdgePairKey } from '../lib/noteEdges';
 import { basename, extensionOf, isPathInside } from '../lib/paths';
@@ -173,6 +181,7 @@ import { RemoveNodesDialog, type RemoveNodesChoice } from './RemoveNodesDialog';
 import { TextNodeDialog } from './TextNodeDialog';
 import { useToast } from './Toast';
 import { VersionManagerDialog } from './VersionManagerDialog';
+import { VersionDiffDialog } from './VersionDiffDialog';
 
 const LARGE_EXPANSION_THRESHOLD = 150;
 const EMPTY_FILE_CARD_HEIGHT_ESTIMATE = 39;
@@ -217,6 +226,15 @@ interface DragGhostState {
   name: string;
   x: number;
   y: number;
+}
+
+interface VersionDiffState {
+  nodeName: string;
+  currentName: string;
+  currentText: string;
+  comparedName: string;
+  comparedText: string;
+  truncated: boolean;
 }
 
 interface ConnectionDraftState {
@@ -326,6 +344,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     Map<number, { width: number; height: number }>
   >(() => new Map());
   const [scanEntries, setScanEntries] = useState<ScanEntry[]>([]);
+  const [gitStatus, setGitStatus] = useState<GitStatus | null>(null);
   const [query, setQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [treeCollapsed, setTreeCollapsed] = useState(false);
@@ -360,6 +379,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
   const [lightbox, setLightbox] = useState<LightboxState | null>(null);
   const [addDialog, setAddDialog] = useState<AddDialogState | null>(null);
   const [versionManagerNodeId, setVersionManagerNodeId] = useState<number | null>(null);
+  const [versionDiff, setVersionDiff] = useState<VersionDiffState | null>(null);
   const [textNodeDialog, setTextNodeDialog] = useState<TextNodeDialogState | null>(null);
   const [renamingProject, setRenamingProject] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
@@ -373,6 +393,13 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     [scanEntries],
   );
   const nodeRecords = useMemo(() => nodes.map((node) => node.data.record), [nodes]);
+  const gitChanges = useMemo(
+    () =>
+      Object.fromEntries(
+        (gitStatus?.changes ?? []).map((change) => [change.path, change.status]),
+      ) as Record<string, string>,
+    [gitStatus],
+  );
   const hiddenNodeIds = useMemo(() => getHiddenNodeIds(nodeRecords), [nodeRecords]);
   const nodeById = useMemo(
     () => new Map(nodes.map((node) => [node.data.record.id, node])),
@@ -1033,6 +1060,14 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     }
     setScanEntries(entries ?? []);
     setScanError(errorMessage);
+    try {
+      const status = await invoke<GitStatus | null>('git_status', {
+        root: currentProject.rootPath,
+      });
+      setGitStatus(status);
+    } catch {
+      setGitStatus(null);
+    }
 
     const currentNodes = nodesRef.current;
     const currentVersions = versionsRef.current;
@@ -1769,6 +1804,45 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
       if (!usedQuickLook) await invoke('open_path', { path: version.path });
     } catch (error) {
       toast.push(`无法查看版本文件：${String(error)}`, 'error');
+    }
+  }
+
+  async function openVersionDiff(versionId: number) {
+    const compared = versionsRef.current.find((item) => item.id === versionId);
+    if (!compared) return;
+    const versions = versionsForNode(versionsRef.current, compared.nodeId);
+    const current = versions[versions.length - 1];
+    if (!current || current.id === compared.id) return;
+    if (!isTextPreviewExtension(compared.extension) || !isTextPreviewExtension(current.extension)) {
+      toast.push('仅支持文本文件对比', 'error');
+      return;
+    }
+    if (compared.missing || current.missing) {
+      toast.push('版本文件缺失，无法对比', 'error');
+      return;
+    }
+    try {
+      const [comparedFile, currentFile] = await Promise.all([
+        invoke<{ content: string; truncated: boolean }>('read_text_file', {
+          path: compared.path,
+        }),
+        invoke<{ content: string; truncated: boolean }>('read_text_file', {
+          path: current.path,
+        }),
+      ]);
+      const node = nodesRef.current.find(
+        (item) => item.data.record.id === compared.nodeId,
+      );
+      setVersionDiff({
+        nodeName: node?.data.record.name ?? '',
+        currentName: current.name,
+        currentText: currentFile.content,
+        comparedName: compared.name,
+        comparedText: comparedFile.content,
+        truncated: comparedFile.truncated || currentFile.truncated,
+      });
+    } catch (error) {
+      toast.push(`读取版本内容失败：${String(error)}`, 'error');
     }
   }
 
@@ -3851,6 +3925,45 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     }
   }
 
+  function diskPathForNode(nodeId: string): string | null {
+    const record = nodesRef.current.find((item) => item.id === nodeId)?.data.record;
+    if (!record || record.isText || record.isLink || isSyntheticNodePath(record.path)) {
+      toast.push('节点没有磁盘路径', 'error');
+      return null;
+    }
+    return record.path;
+  }
+
+  async function openNodeExternally(nodeId: string) {
+    const path = diskPathForNode(nodeId);
+    if (!path) return;
+    try {
+      await invoke('open_path', { path });
+    } catch (error) {
+      toast.push(`无法打开：${String(error)}`, 'error');
+    }
+  }
+
+  async function openNodeInTerminal(nodeId: string) {
+    const path = diskPathForNode(nodeId);
+    if (!path) return;
+    try {
+      await invoke('open_terminal', { path });
+    } catch (error) {
+      toast.push(`无法在终端中打开：${String(error)}`, 'error');
+    }
+  }
+
+  async function copyText(text: string, label = '内容') {
+    try {
+      if (!navigator.clipboard) throw new Error('剪贴板不可用');
+      await navigator.clipboard.writeText(text);
+      toast.push(`${label}已复制`);
+    } catch (error) {
+      toast.push(`复制失败：${String(error)}`, 'error');
+    }
+  }
+
   // ------------------------------------------------------------- editing states
 
   function startEditingDescription(nodeId: string) {
@@ -4062,6 +4175,10 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           (node) => node.data.record.parentId === Number(current.nodeId),
         ) ||
         notesRef.current.some((note) => note.nodeId === Number(current.nodeId));
+      const hasDiskPath =
+        !node.data.record.isText &&
+        !node.data.record.isLink &&
+        !isSyntheticNodePath(node.data.record.path);
       return [
         ...(node.data.record.isLink
           ? [
@@ -4069,6 +4186,25 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
                 label: '跳转',
                 icon: <ExternalLink size={15} />,
                 onSelect: () => void openLinkNode(current.nodeId),
+              },
+            ]
+          : []),
+        ...(hasDiskPath
+          ? [
+              {
+                label: '用默认应用打开',
+                icon: <ExternalLink size={15} />,
+                onSelect: () => void openNodeExternally(current.nodeId),
+              },
+              {
+                label: '在终端中打开',
+                icon: <Terminal size={15} />,
+                onSelect: () => void openNodeInTerminal(current.nodeId),
+              },
+              {
+                label: '复制路径',
+                icon: <Copy size={15} />,
+                onSelect: () => void copyText(node.data.record.path, '路径'),
               },
             ]
           : []),
@@ -4324,6 +4460,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
 
   const boardActions: BoardActions = {
     query,
+    gitChanges,
     editingNodeId,
     editingContentNodeId,
     editingEdgeId,
@@ -4355,6 +4492,9 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     updateEdgeLabel: updateLabel,
     clearSelection,
     previewNode: (nodeId) => void previewNode(nodeId),
+    openNodeExternally: (nodeId) => void openNodeExternally(nodeId),
+    openNodeInTerminal: (nodeId) => void openNodeInTerminal(nodeId),
+    copyText: (text, label) => void copyText(text, label),
     openNodeMenu: (nodeId, clientX, clientY) => {
       setConnectionMenu(null);
       setMenu({ kind: 'node', nodeId, x: clientX, y: clientY });
@@ -4446,6 +4586,21 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
             </button>
           )}
 
+          {gitStatus && (gitStatus.branch || gitStatus.changes.length > 0) && (
+            <span
+              className="git-status-chip"
+              title={`Git 分支：${gitStatus.branch ?? 'detached'}；${
+                gitStatus.changes.length
+              } 个文件有改动`}
+            >
+              <GitBranch size={13} />
+              <span className="git-status-branch">{gitStatus.branch ?? 'detached'}</span>
+              {gitStatus.changes.length > 0 && (
+                <span className="git-status-count">{gitStatus.changes.length}</span>
+              )}
+            </span>
+          )}
+
           <div className="toolbar-spacer" />
 
           <div className="search-box" title="按名称、说明或文本内容搜索，回车定位下一个">
@@ -4492,6 +4647,7 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           <FileTreePanel
             tree={filteredTree}
             forceExpanded={query.trim().length > 0}
+            gitChanges={gitChanges}
             onCollapsedChange={setTreeCollapsed}
             onItemDragStart={beginTreeDrag}
           />
@@ -4730,9 +4886,13 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
           <VersionManagerDialog
             nodeName={versionManagerNode.data.record.name}
             versions={versionsForNode(versions, versionManagerNode.data.record.id)}
-            onClose={() => setVersionManagerNodeId(null)}
+            onClose={() => {
+              setVersionManagerNodeId(null);
+              setVersionDiff(null);
+            }}
             onAddVersion={() => openVersionDialog(versionManagerNode.id)}
             onPreviewVersion={(versionId) => void previewNodeVersion(versionId)}
+            onDiffVersion={(versionId) => void openVersionDiff(versionId)}
             onReorderVersions={(orderedIds) =>
               void reorderNodeVersions(versionManagerNode.data.record.id, orderedIds)
             }
@@ -4740,6 +4900,18 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
             onUpdateVersionDate={(versionId, date) =>
               void changeNodeVersionDate(versionId, date)
             }
+          />
+        )}
+
+        {versionDiff && (
+          <VersionDiffDialog
+            nodeName={versionDiff.nodeName}
+            currentName={versionDiff.currentName}
+            currentText={versionDiff.currentText}
+            comparedName={versionDiff.comparedName}
+            comparedText={versionDiff.comparedText}
+            truncated={versionDiff.truncated}
+            onClose={() => setVersionDiff(null)}
           />
         )}
 

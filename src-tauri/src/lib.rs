@@ -6,7 +6,7 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Serialize;
 use std::fs;
 use std::io::{Cursor, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 /// Directory names that are never shown in the read-only project file tree.
@@ -261,11 +261,163 @@ fn open_url(url: String) -> Result<(), String> {
     tauri_plugin_opener::open_url(&url, None::<&str>).map_err(|e| e.to_string())
 }
 
+/// Open a terminal window in the node's directory (for a file, its parent).
+#[tauri::command]
+fn open_terminal(path: String) -> Result<(), String> {
+    let target = Path::new(&path);
+    let directory = if target.is_dir() {
+        target
+    } else {
+        target
+            .parent()
+            .ok_or_else(|| "无法确定终端目录".to_string())?
+    };
+
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg("-a")
+            .arg("Terminal")
+            .arg(directory)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .current_dir(directory)
+            .args(["/C", "start", "", "cmd"])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        std::process::Command::new("x-terminal-emulator")
+            .current_dir(directory)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+
+    #[allow(unreachable_code)]
+    Err("当前平台不支持打开终端".to_string())
+}
+
 /// Reveal a file in Finder (macOS) or Explorer (Windows), handling platform
 /// specifics (e.g. Windows ITEMIDLIST) inside the opener crate.
 #[tauri::command]
 fn reveal_path(path: String) -> Result<(), String> {
     tauri_plugin_opener::reveal_item_in_dir(&path).map_err(|e| e.to_string())
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GitChange {
+    path: String,
+    status: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GitStatus {
+    branch: Option<String>,
+    changes: Vec<GitChange>,
+    repo_root: String,
+}
+
+fn parse_git_branch(header: &str) -> Option<String> {
+    let rest = header.strip_prefix("## ")?;
+    let name = rest.split("...").next().unwrap_or(rest);
+    let name = name.split(" [").next().unwrap_or(name);
+    Some(name.trim().to_string())
+}
+
+fn parse_git_status_z(
+    output: &str,
+    repo_root: &Path,
+    project_root: &Path,
+) -> GitStatus {
+    let tokens: Vec<&str> = output.split('\0').collect();
+    let mut branch = None;
+    let mut changes = Vec::new();
+    let mut index = 0;
+    while index < tokens.len() {
+        let token = tokens[index];
+        index += 1;
+        if token.is_empty() {
+            continue;
+        }
+        if token.starts_with("## ") {
+            if branch.is_none() {
+                branch = parse_git_branch(token);
+            }
+            continue;
+        }
+        if token.len() < 4 {
+            continue;
+        }
+        let status = token[..2].to_string();
+        let path = &token[3..];
+        // Renames/copies are followed by the original path token in -z mode.
+        if status.contains('R') || status.contains('C') {
+            index += 1;
+        }
+        let absolute = repo_root.join(path);
+        if !absolute.starts_with(project_root) {
+            continue;
+        }
+        changes.push(GitChange {
+            path: absolute.to_string_lossy().to_string(),
+            status,
+        });
+    }
+    GitStatus {
+        branch,
+        changes,
+        repo_root: repo_root.to_string_lossy().to_string(),
+    }
+}
+
+/// Read the Git branch and changed paths for a project folder.
+#[tauri::command]
+fn git_status(root: String) -> Result<Option<GitStatus>, String> {
+    let project_root = fs::canonicalize(&root).map_err(|e| e.to_string())?;
+    let toplevel = std::process::Command::new("git")
+        .current_dir(&project_root)
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !toplevel.status.success() {
+        return Ok(None);
+    }
+    let repo_root = PathBuf::from(
+        String::from_utf8_lossy(&toplevel.stdout).trim().to_string(),
+    );
+    let repo_root = fs::canonicalize(&repo_root).unwrap_or(repo_root);
+    let output = std::process::Command::new("git")
+        .current_dir(&project_root)
+        .args([
+            "status",
+            "--porcelain=v1",
+            "-b",
+            "--untracked-files=all",
+            "-z",
+        ])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Ok(None);
+    }
+    let parsed = parse_git_status_z(
+        &String::from_utf8_lossy(&output.stdout),
+        &repo_root,
+        &project_root,
+    );
+    Ok(Some(parsed))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -281,6 +433,8 @@ pub fn run() {
             preview_file,
             open_path,
             open_url,
+            open_terminal,
+            git_status,
             reveal_path
         ])
         .run(tauri::generate_context!())
@@ -387,6 +541,26 @@ mod tests {
         let file = dir.path().join("binary.txt");
         fs::write(&file, [0xff, 0xfe, 0x00, 0x01]).unwrap();
         assert!(read_text_file_sync(&file.to_string_lossy(), 1024).is_err());
+    }
+
+    #[test]
+    fn parses_nul_separated_git_status() {
+        let parsed = parse_git_status_z(
+            "## main\x00 M src/a.ts\x00R  src/new.ts\x00src/old.ts\x00?? docs/notes.md\x00",
+            Path::new("/repo"),
+            Path::new("/repo"),
+        );
+        assert_eq!(parsed.branch.as_deref(), Some("main"));
+        assert_eq!(parsed.changes.len(), 3);
+        assert_eq!(
+            parsed.changes[0],
+            GitChange {
+                path: "/repo/src/a.ts".to_string(),
+                status: " M".to_string(),
+            }
+        );
+        assert_eq!(parsed.changes[1].path, "/repo/src/new.ts");
+        assert_eq!(parsed.changes[2].status, "??");
     }
 
     #[test]

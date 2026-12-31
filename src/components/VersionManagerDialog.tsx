@@ -1,7 +1,7 @@
 import { Button, Dialog, Icon, Tag } from '@blueprintjs/core';
 import { DateInput } from '@blueprintjs/datetime';
 import { zhCN } from 'date-fns/locale';
-import { Eye, GripVertical, Plus, Trash2 } from 'lucide-react';
+import { Eye, FileDiff, GripVertical, Plus, Trash2 } from 'lucide-react';
 import {
   useEffect,
   useRef,
@@ -17,6 +17,7 @@ interface VersionManagerDialogProps {
   onClose(): void;
   onAddVersion(): void;
   onPreviewVersion(versionId: number): void;
+  onDiffVersion(versionId: number): void;
   onReorderVersions(orderedIds: number[]): void;
   onRemoveVersion(versionId: number): void;
   onUpdateVersionDate(versionId: number, date: string): void;
@@ -68,6 +69,7 @@ export function VersionManagerDialog({
   onClose,
   onAddVersion,
   onPreviewVersion,
+  onDiffVersion,
   onReorderVersions,
   onRemoveVersion,
   onUpdateVersionDate,
@@ -242,6 +244,7 @@ export function VersionManagerDialog({
           >
             {versions.map((version, index) => {
               const isLatest = index === versions.length - 1;
+              const latestMissing = versions[versions.length - 1]?.missing ?? false;
               const dropClass =
                 dropTarget?.id === version.id
                   ? dropTarget.after
@@ -283,6 +286,21 @@ export function VersionManagerDialog({
                     onCommit={(date) => onUpdateVersionDate(version.id, date)}
                   />
                   <div className="version-manager-actions">
+                    <Button
+                      variant="minimal"
+                      size="small"
+                      icon={<FileDiff size={14} />}
+                      disabled={isLatest || version.missing || latestMissing}
+                      onClick={() => onDiffVersion(version.id)}
+                      title={
+                        isLatest
+                          ? '当前版本无需对比'
+                          : version.missing || latestMissing
+                            ? '版本文件缺失'
+                            : '与当前版本对比'
+                      }
+                      aria-label={`对比版本 ${version.name} 与当前版本`}
+                    />
                     <Button
                       variant="minimal"
                       size="small"

@@ -2,11 +2,14 @@ import { invoke } from '@tauri-apps/api/core';
 import { Button } from '@blueprintjs/core';
 import {
   Box,
+  Copy,
+  ExternalLink,
   FileText,
   Layers,
   Link2,
   Pencil,
   Plus,
+  Terminal,
   Trash2,
   X,
 } from 'lucide-react';
@@ -168,6 +171,37 @@ export function NodePreviewPanel({
             </span>
           </div>
         )}
+        {isDiskFile && (
+          <div className="node-preview-file-actions">
+            <button
+              type="button"
+              className="ghost-btn node-preview-action-btn"
+              onClick={() => board.openNodeExternally(node.id)}
+              title="使用系统默认应用打开"
+            >
+              <ExternalLink size={12} />
+              默认应用
+            </button>
+            <button
+              type="button"
+              className="ghost-btn node-preview-action-btn"
+              onClick={() => board.openNodeInTerminal(node.id)}
+              title="在文件所在目录打开终端"
+            >
+              <Terminal size={12} />
+              终端
+            </button>
+            <button
+              type="button"
+              className="ghost-btn node-preview-action-btn"
+              onClick={() => board.copyText(record.path, '路径')}
+              title="复制绝对路径"
+            >
+              <Copy size={12} />
+              复制路径
+            </button>
+          </div>
+        )}
         <div className="node-preview-content-body">
           <NodeRelationshipSummary
             childCount={childCount}
@@ -298,7 +332,7 @@ function FilePreviewContent({
     }
     return (
       <>
-        <pre className="node-preview-text">{textPreview.content || '（空文件）'}</pre>
+        <CodePreview path={record.path} content={textPreview.content} />
         {textPreview.truncated && (
           <div className="node-preview-truncated">内容过长，仅显示前 200 KB。</div>
         )}
@@ -317,6 +351,35 @@ function FilePreviewContent({
       >
         用系统预览打开
       </button>
+    </div>
+  );
+}
+
+function CodePreview({ path, content }: { path: string; content: string }) {
+  const board = useBoard();
+  if (!content) {
+    return <div className="node-preview-code-empty">（空文件）</div>;
+  }
+  const lines = content.split(/\r?\n/);
+  return (
+    <div className="node-preview-code" aria-label="代码预览">
+      {lines.map((line, index) => {
+        const lineNumber = index + 1;
+        return (
+          <div className="node-preview-code-line" key={lineNumber}>
+            <button
+              type="button"
+              className="node-preview-code-line-number"
+              title={`复制 ${path}:${lineNumber}`}
+              aria-label={`复制第 ${lineNumber} 行路径`}
+              onClick={() => board.copyText(`${path}:${lineNumber}`, '行号')}
+            >
+              {lineNumber}
+            </button>
+            <span className="node-preview-code-text">{line || ' '}</span>
+          </div>
+        );
+      })}
     </div>
   );
 }

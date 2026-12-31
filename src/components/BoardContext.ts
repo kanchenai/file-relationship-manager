@@ -3,6 +3,8 @@ import { createContext, useContext } from 'react';
 export interface BoardActions {
   /** Current search query, used to highlight matching nodes. */
   query: string;
+  /** Git status code by absolute file path. */
+  gitChanges: Record<string, string>;
   editingNodeId: string | null;
   editingContentNodeId: string | null;
   editingEdgeId: string | null;
@@ -28,6 +30,9 @@ export interface BoardActions {
   updateEdgeLabel(edgeId: string, label: string): void;
   clearSelection(): void;
   previewNode(nodeId: string): void;
+  openNodeExternally(nodeId: string): void;
+  openNodeInTerminal(nodeId: string): void;
+  copyText(text: string, label?: string): void;
   openNodeMenu(nodeId: string, clientX: number, clientY: number): void;
   openNoteMenu(noteId: number, clientX: number, clientY: number): void;
   openEdgeMenu(edgeId: string, clientX: number, clientY: number): void;
