@@ -309,9 +309,6 @@ export function VersionManagerDialog({
           </ol>
         )}
       </div>
-      <div className="version-dialog-footer">
-        <Button onClick={onClose}>关闭</Button>
-      </div>
     </Dialog>
   );
 }

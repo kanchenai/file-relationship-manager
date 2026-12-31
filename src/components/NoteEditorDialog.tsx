@@ -12,8 +12,15 @@ import type { NoteContent, NoteRecord, NoteStep } from '../lib/types';
 interface NoteEditorDialogProps {
   nodeName: string;
   note: NoteRecord | null;
-  onSave(title: string, content: NoteContent): Promise<void>;
+  onSave(title: string, content: NoteContent, noteId: number | null): Promise<NoteRecord>;
   onClose(): void;
+}
+
+interface NoteDraft {
+  title: string;
+  kind: 'text' | 'steps';
+  text: string;
+  steps: NoteStep[];
 }
 
 function newStepId(): string {
@@ -27,6 +34,24 @@ function initialSteps(note: NoteRecord | null): NoteStep[] {
   return [{ id: newStepId(), text: '' }];
 }
 
+function hasMeaningfulContent(draft: NoteDraft): boolean {
+  if (draft.title.trim().length > 0) return true;
+  if (draft.kind === 'text') return draft.text.trim().length > 0;
+  return draft.steps.some((step) => step.text.trim().length > 0);
+}
+
+function contentFromDraft(draft: NoteDraft): NoteContent {
+  if (draft.kind === 'text') {
+    return { version: 1, kind: 'text', text: draft.text };
+  }
+  return {
+    version: 1,
+    kind: 'steps',
+    // Empty steps are real steps in the list and must be preserved.
+    steps: draft.steps.map((step) => ({ id: step.id, text: step.text.trim() })),
+  };
+}
+
 export function NoteEditorDialog({ nodeName, note, onSave, onClose }: NoteEditorDialogProps) {
   const [title, setTitle] = useState(note?.title ?? '');
   const [kind, setKind] = useState<'text' | 'steps'>(
@@ -34,44 +59,125 @@ export function NoteEditorDialog({ nodeName, note, onSave, onClose }: NoteEditor
   );
   const [text, setText] = useState(note?.content.kind === 'text' ? note.content.text : '');
   const [steps, setSteps] = useState<NoteStep[]>(() => initialSteps(note));
-  const [saving, setSaving] = useState(false);
   const dragStepIdRef = useRef<string | null>(null);
   const [dragStepId, setDragStepId] = useState<string | null>(null);
   const [dragOverStepId, setDragOverStepId] = useState<string | null>(null);
 
+  const savedNoteIdRef = useRef<number | null>(note?.id ?? null);
+  const draftRef = useRef<NoteDraft>({ title, kind, text, steps });
+  const draftVersionRef = useRef(0);
+  const dirtyRef = useRef(false);
+  const initialRenderRef = useRef(true);
+  const autoSaveTimerRef = useRef<number | null>(null);
+  const savePromiseRef = useRef<Promise<boolean> | null>(null);
+  const closeRequestedRef = useRef(false);
+  const closeInFlightRef = useRef(false);
+  const onSaveRef = useRef(onSave);
+  const onCloseRef = useRef(onClose);
+  const requestCloseRef = useRef<() => void>(() => {});
+
+  draftRef.current = { title, kind, text, steps };
+  onSaveRef.current = onSave;
+  onCloseRef.current = onClose;
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !saving) onClose();
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        requestCloseRef.current();
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose, saving]);
+  }, []);
 
-  const filledSteps = steps.filter((step) => step.text.trim().length > 0);
-  const canSave =
-    title.trim().length > 0 ||
-    (kind === 'text' ? text.trim().length > 0 : filledSteps.length > 0);
-
-  const save = async () => {
-    if (!canSave || saving) return;
-    setSaving(true);
-    try {
-      const content: NoteContent =
-        kind === 'text'
-          ? { version: 1, kind: 'text', text }
-          : {
-              version: 1,
-              kind: 'steps',
-              steps: filledSteps.map((step) => ({ id: step.id, text: step.text.trim() })),
-            };
-      await onSave(title.trim(), content);
-      onClose();
-    } catch {
-      // The caller already surfaced the error; keep the dialog open for retry.
-    } finally {
-      setSaving(false);
+  function scheduleAutoSave(delay = 300) {
+    if (closeRequestedRef.current) return;
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
     }
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      void saveDraftNow();
+    }, delay);
+  }
+
+  async function saveDraftNow(): Promise<boolean> {
+    if (savePromiseRef.current) return savePromiseRef.current;
+    const draft = draftRef.current;
+    if (savedNoteIdRef.current === null && !hasMeaningfulContent(draft)) {
+      dirtyRef.current = false;
+      return true;
+    }
+
+    const version = draftVersionRef.current;
+    let succeeded = false;
+    const promise = (async () => {
+      try {
+        const saved = await onSaveRef.current(
+          draft.title.trim(),
+          contentFromDraft(draft),
+          savedNoteIdRef.current,
+        );
+        savedNoteIdRef.current = saved.id;
+        if (draftVersionRef.current === version) dirtyRef.current = false;
+        succeeded = true;
+        return true;
+      } catch {
+        dirtyRef.current = true;
+        return false;
+      } finally {
+        savePromiseRef.current = null;
+        if (succeeded && dirtyRef.current && !closeRequestedRef.current) {
+          scheduleAutoSave(0);
+        }
+      }
+    })();
+    savePromiseRef.current = promise;
+    return promise;
+  }
+
+  async function requestClose() {
+    if (closeInFlightRef.current) return;
+    closeInFlightRef.current = true;
+    closeRequestedRef.current = true;
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+
+    let ok = true;
+    if (savePromiseRef.current) ok = await savePromiseRef.current;
+    while (ok && dirtyRef.current) {
+      ok = await saveDraftNow();
+    }
+    if (ok) {
+      onCloseRef.current();
+      return;
+    }
+    closeInFlightRef.current = false;
+    closeRequestedRef.current = false;
+  }
+
+  requestCloseRef.current = () => {
+    void requestClose();
   };
+
+  useEffect(() => {
+    if (initialRenderRef.current) {
+      initialRenderRef.current = false;
+      return;
+    }
+    dirtyRef.current = true;
+    draftVersionRef.current += 1;
+    scheduleAutoSave();
+    return () => {
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+    };
+  }, [title, kind, text, steps]);
 
   const removeStep = (stepId: string) => {
     setSteps((current) => current.filter((step) => step.id !== stepId));
@@ -133,7 +239,7 @@ export function NoteEditorDialog({ nodeName, note, onSave, onClose }: NoteEditor
   const handleStepPointerDown = (
     event: ReactPointerEvent<HTMLDivElement>,
   ) => {
-    if (saving || event.button !== 0) return;
+    if (event.button !== 0) return;
     const target = event.target instanceof Element ? event.target : null;
     if (!target) return;
     if (
@@ -180,7 +286,7 @@ export function NoteEditorDialog({ nodeName, note, onSave, onClose }: NoteEditor
   };
 
   return createPortal(
-    <div className="modal-backdrop" onMouseDown={() => !saving && onClose()}>
+    <div className="modal-backdrop" onMouseDown={() => void requestClose()}>
       <div
         className="modal note-editor-modal"
         onMouseDown={(event) => event.stopPropagation()}
@@ -192,10 +298,9 @@ export function NoteEditorDialog({ nodeName, note, onSave, onClose }: NoteEditor
           </h2>
           <button
             className="icon-btn"
-            onClick={onClose}
+            onClick={() => void requestClose()}
             title="关闭"
             type="button"
-            disabled={saving}
           >
             <X size={18} />
           </button>
@@ -311,25 +416,6 @@ export function NoteEditorDialog({ nodeName, note, onSave, onClose }: NoteEditor
               </button>
             </div>
           )}
-        </div>
-
-        <div className="modal-footer">
-          <button
-            className="ghost-btn"
-            type="button"
-            onClick={onClose}
-            disabled={saving}
-          >
-            取消
-          </button>
-          <button
-            className="primary-btn"
-            type="button"
-            onClick={() => void save()}
-            disabled={!canSave || saving}
-          >
-            {saving ? '保存中…' : '保存'}
-          </button>
         </div>
       </div>
     </div>,

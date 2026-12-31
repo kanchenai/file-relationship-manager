@@ -1982,57 +1982,68 @@ function EditorInner({ projectId, onBack }: EditorPageProps) {
     setNoteOwnerPickerNoteId(noteId);
   }
 
-  async function saveNote(title: string, content: NoteContent): Promise<void> {
+  async function saveNote(
+    title: string,
+    content: NoteContent,
+    noteId: number | null,
+  ): Promise<NoteRecord> {
     const db = dbRef.current;
     if (!db || !noteDialog) throw new Error('说明编辑窗口已失效');
     const now = Date.now();
     try {
-      if (noteDialog.noteId !== null) {
-        const updated = await updateNodeNote(db, noteDialog.noteId, title, content, now);
+      if (noteId !== null) {
+        const updated = await updateNodeNote(db, noteId, title, content, now);
         commitNotes(
           notesRef.current.map((note) => (note.id === updated.id ? updated : note)),
         );
-      } else {
-        const currentProject = projectRef.current;
-        if (!currentProject) throw new Error('说明编辑窗口已失效');
-        const nodeId = noteDialog.nodeId === null ? null : Number(noteDialog.nodeId);
-        const position = noteDialog.anchor
-          ? noteDialog.targetHandle
-            ? handleAlignedPosition(
-                noteDialog.anchor,
-                noteDialog.targetHandle,
-                FILE_NODE_WIDTH,
-                NOTE_HEIGHT_ESTIMATE,
-              )
-            : {
-                x: noteDialog.anchor.x - FILE_NODE_WIDTH / 2,
-                y: noteDialog.anchor.y - NOTE_HEIGHT_ESTIMATE / 2,
-              }
-          : null;
-        if (nodeId === null && !position) {
-          throw new Error('说明创建位置已失效');
-        }
-        const created = await insertNodeNote(db, {
-          projectId: currentProject.id,
-          nodeId,
-          title,
-          content,
-          now,
-          x: position?.x ?? null,
-          y: position?.y ?? null,
+        if (projectRef.current) void touchProject(db, projectRef.current.id, now);
+        return updated;
+      }
+      const currentProject = projectRef.current;
+      if (!currentProject) throw new Error('说明编辑窗口已失效');
+      const nodeId = noteDialog.nodeId === null ? null : Number(noteDialog.nodeId);
+      const position = noteDialog.anchor
+        ? noteDialog.targetHandle
+          ? handleAlignedPosition(
+              noteDialog.anchor,
+              noteDialog.targetHandle,
+              FILE_NODE_WIDTH,
+              NOTE_HEIGHT_ESTIMATE,
+            )
+          : {
+              x: noteDialog.anchor.x - FILE_NODE_WIDTH / 2,
+              y: noteDialog.anchor.y - NOTE_HEIGHT_ESTIMATE / 2,
+            }
+        : null;
+      if (nodeId === null && !position) {
+        throw new Error('说明创建位置已失效');
+      }
+      const created = await insertNodeNote(db, {
+        projectId: currentProject.id,
+        nodeId,
+        title,
+        content,
+        now,
+        x: position?.x ?? null,
+        y: position?.y ?? null,
+      });
+      commitNotes([...notesRef.current, created]);
+      setNoteDialog((current) =>
+        current && current.noteId === null
+          ? { ...current, noteId: created.id }
+          : current,
+      );
+      if (noteDialog.anchor && noteDialog.targetHandle) {
+        pendingNoteHandlesRef.current.set(created.id, {
+          point: noteDialog.anchor,
+          handle: noteDialog.targetHandle,
         });
-        commitNotes([...notesRef.current, created]);
-        if (noteDialog.anchor && noteDialog.targetHandle) {
-          pendingNoteHandlesRef.current.set(created.id, {
-            point: noteDialog.anchor,
-            handle: noteDialog.targetHandle,
-          });
-          window.setTimeout(() => {
-            pendingNoteHandlesRef.current.delete(created.id);
-          }, PENDING_PLACEMENT_SETTLE_MS);
-        }
+        window.setTimeout(() => {
+          pendingNoteHandlesRef.current.delete(created.id);
+        }, PENDING_PLACEMENT_SETTLE_MS);
       }
       if (projectRef.current) void touchProject(db, projectRef.current.id, now);
+      return created;
     } catch (error) {
       toast.push(`保存说明节点失败：${String(error)}`, 'error');
       throw error;
