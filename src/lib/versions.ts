@@ -44,14 +44,12 @@ export function isValidVersionDate(value: string): boolean {
   );
 }
 
-/**
- * Move a dragged version across a target version. Dropping below the original
- * position inserts after the target; dropping above inserts before it.
- */
+/** Insert a dragged version immediately before or after a target version. */
 export function reorderVersionIdsForDrop(
   versions: NodeVersionRecord[],
   draggedId: number,
   targetId: number,
+  after = false,
 ): number[] {
   const ids = sortNodeVersions(versions).map((version) => version.id);
   const from = ids.indexOf(draggedId);
@@ -61,6 +59,6 @@ export function reorderVersionIdsForDrop(
   const next = [...ids];
   next.splice(from, 1);
   const targetIndex = next.indexOf(targetId);
-  next.splice(from < to ? targetIndex + 1 : targetIndex, 0, draggedId);
+  next.splice(after ? targetIndex + 1 : targetIndex, 0, draggedId);
   return next;
 }

@@ -927,11 +927,18 @@ body.is-dragging-file * {
   gap: 8px;
   padding: 6px 9px;
   cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
   transition: border-color 0.15s, background 0.15s, opacity 0.15s;
 }
 
 .version-manager-row:active {
   cursor: grabbing;
+}
+
+.version-manager-row input {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .version-manager-row.is-dragging {

@@ -1,5 +1,10 @@
 import { Eye, GripVertical, Plus, Trash2, X } from 'lucide-react';
-import { useEffect, useState, type DragEvent as ReactDragEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type DragEvent as ReactDragEvent,
+} from 'react';
 import { createPortal } from 'react-dom';
 import type { NodeVersionRecord } from '../lib/types';
 import { reorderVersionIdsForDrop } from '../lib/versions';
@@ -25,6 +30,7 @@ export function VersionManagerDialog({
   onRemoveVersion,
   onUpdateVersionDate,
 }: VersionManagerDialogProps) {
+  const draggingIdRef = useRef<number | null>(null);
   const [draggingId, setDraggingId] = useState<number | null>(null);
   const [dropTarget, setDropTarget] = useState<{ id: number; after: boolean } | null>(
     null,
@@ -48,6 +54,7 @@ export function VersionManagerDialog({
   }, [onClose]);
 
   const clearDrag = () => {
+    draggingIdRef.current = null;
     setDraggingId(null);
     setDropTarget(null);
   };
@@ -56,42 +63,87 @@ export function VersionManagerDialog({
     event: ReactDragEvent<HTMLLIElement>,
     version: NodeVersionRecord,
   ) => {
-    const target = event.target as HTMLElement;
-    if (target.closest('input, button')) {
+    const target = event.target instanceof Element ? event.target : null;
+    if (target?.closest('input, button')) {
       event.preventDefault();
       return;
     }
-    event.dataTransfer.effectAllowed = 'move';
-    event.dataTransfer.setData('text/plain', String(version.id));
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', String(version.id));
+    }
+    draggingIdRef.current = version.id;
     setDraggingId(version.id);
     setDropTarget(null);
   };
 
-  const handleDragOver = (
-    event: ReactDragEvent<HTMLLIElement>,
-    version: NodeVersionRecord,
-  ) => {
-    if (draggingId === null || draggingId === version.id) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'move';
-    const from = versions.findIndex((item) => item.id === draggingId);
-    const to = versions.findIndex((item) => item.id === version.id);
-    if (from < 0 || to < 0) return;
-    setDropTarget({ id: version.id, after: from < to });
+  const getDropPosition = (
+    event: ReactDragEvent<HTMLOListElement>,
+  ): { id: number; after: boolean } | null => {
+    const rows = Array.from(
+      event.currentTarget.querySelectorAll<HTMLElement>('[data-version-id]'),
+    );
+    const sourceId = draggingIdRef.current;
+    const sourceIndex =
+      sourceId === null
+        ? -1
+        : versions.findIndex((version) => version.id === sourceId);
+    for (const row of rows) {
+      const id = Number(row.dataset.versionId);
+      if (!Number.isFinite(id)) continue;
+      const rect = row.getBoundingClientRect();
+      if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
+        const targetIndex = versions.findIndex((version) => version.id === id);
+        return {
+          id,
+          after:
+            sourceIndex >= 0 && targetIndex >= 0
+              ? sourceIndex < targetIndex
+              : event.clientY > rect.top + rect.height / 2,
+        };
+      }
+    }
+    for (const row of rows) {
+      const rect = row.getBoundingClientRect();
+      if (event.clientY < rect.top) {
+        const id = Number(row.dataset.versionId);
+        if (Number.isFinite(id)) return { id, after: false };
+      }
+    }
+    const last = rows[rows.length - 1];
+    if (!last) return null;
+    return { id: Number(last.dataset.versionId), after: true };
   };
 
-  const handleDrop = (
-    event: ReactDragEvent<HTMLLIElement>,
-    version: NodeVersionRecord,
-  ) => {
+  const handleListDragOver = (event: ReactDragEvent<HTMLOListElement>) => {
+    const sourceId = draggingIdRef.current;
+    if (sourceId === null) return;
     event.preventDefault();
-    const draggedId =
-      Number(event.dataTransfer.getData('text/plain')) || draggingId;
-    if (draggedId === null) {
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    const target = getDropPosition(event);
+    if (target) {
+      setDropTarget((previous) =>
+        previous?.id === target.id && previous.after === target.after
+          ? previous
+          : target,
+      );
+    }
+  };
+
+  const handleListDrop = (event: ReactDragEvent<HTMLOListElement>) => {
+    event.preventDefault();
+    const draggedId = draggingIdRef.current;
+    const target = getDropPosition(event);
+    if (draggedId === null || target === null) {
       clearDrag();
       return;
     }
-    const orderedIds = reorderVersionIdsForDrop(versions, draggedId, version.id);
+    const orderedIds = reorderVersionIdsForDrop(
+      versions,
+      draggedId,
+      target.id,
+      target.after,
+    );
     const currentIds = versions.map((item) => item.id);
     if (orderedIds.join(',') !== currentIds.join(',')) {
       onReorderVersions(orderedIds);
@@ -136,7 +188,14 @@ export function VersionManagerDialog({
           {versions.length === 0 ? (
             <div className="node-preview-version-empty">暂无可管理的版本。</div>
           ) : (
-            <ol className="node-version-list">
+            <ol
+              className="node-version-list"
+              onDragEnter={(event) => {
+                if (draggingIdRef.current !== null) event.preventDefault();
+              }}
+              onDragOver={handleListDragOver}
+              onDrop={handleListDrop}
+            >
               {versions.map((version, index) => {
                 const isLatest = index === versions.length - 1;
                 const dropClass =
@@ -151,10 +210,9 @@ export function VersionManagerDialog({
                     className={`node-version-row version-manager-row ${
                       isLatest ? 'is-latest' : ''
                     } ${draggingId === version.id ? 'is-dragging' : ''} ${dropClass}`}
+                    data-version-id={version.id}
                     draggable
                     onDragStart={(event) => handleDragStart(event, version)}
-                    onDragOver={(event) => handleDragOver(event, version)}
-                    onDrop={(event) => handleDrop(event, version)}
                     onDragEnd={clearDrag}
                   >
                     <span

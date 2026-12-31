@@ -61,12 +61,13 @@ describe('node versions', () => {
     expect(isValidVersionDate('')).toBe(false);
   });
 
-  it('moves a version across the drop target', () => {
+  it('inserts a version before or after the drop target', () => {
     const versions = [version(1, 10, 0), version(2, 10, 1), version(3, 10, 2)];
-    expect(reorderVersionIdsForDrop(versions, 1, 3)).toEqual([2, 3, 1]);
-    expect(reorderVersionIdsForDrop(versions, 3, 1)).toEqual([3, 1, 2]);
-    expect(reorderVersionIdsForDrop(versions, 2, 3)).toEqual([1, 3, 2]);
-    expect(reorderVersionIdsForDrop(versions, 2, 1)).toEqual([2, 1, 3]);
-    expect(reorderVersionIdsForDrop(versions, 2, 2)).toEqual([1, 2, 3]);
+    expect(reorderVersionIdsForDrop(versions, 1, 3, true)).toEqual([2, 3, 1]);
+    expect(reorderVersionIdsForDrop(versions, 3, 1, false)).toEqual([3, 1, 2]);
+    expect(reorderVersionIdsForDrop(versions, 2, 3, true)).toEqual([1, 3, 2]);
+    expect(reorderVersionIdsForDrop(versions, 2, 1, false)).toEqual([2, 1, 3]);
+    expect(reorderVersionIdsForDrop(versions, 2, 1, true)).toEqual([1, 2, 3]);
+    expect(reorderVersionIdsForDrop(versions, 2, 2, true)).toEqual([1, 2, 3]);
   });
 });
